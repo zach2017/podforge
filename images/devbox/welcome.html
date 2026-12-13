@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@POD@ · podforge</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+         font: 16px/1.5 ui-sans-serif, system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  main { max-width: 34rem; padding: 2rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; padding: .1em .35em;
+         border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: .3em; }
+  p { margin: .75rem 0; }
+  .muted { opacity: .7; }
+</style>
+</head>
+<body>
+<main>
+  <h1>@POD@ is running</h1>
+  <p class="muted">Workspace <code>@WORKSPACE@</code> · served by the placeholder on port <code>@HTTP_PORT@</code></p>
+  <p>This page proves the route through the Istio gateway to this pod works.
+     Anything you run on port <code>@HTTP_PORT@</code> inside the pod is published at this address.</p>
+  <p>To use the port for your own service, connect over SSH and run
+     <code>podforge-welcome stop</code>, then start your server on <code>0.0.0.0:@HTTP_PORT@</code>.</p>
+</main>
+</body>
+</html>

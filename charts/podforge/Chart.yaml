@@ -1,0 +1,13 @@
+apiVersion: v2
+name: podforge
+description: Dev workspaces on Kubernetes - SSH access with short-lived certificates, HTTPS and SSH routed per pod through an Istio gateway
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# Native sidecar containers (init containers with restartPolicy: Always) are
+# on by default from Kubernetes 1.29.
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - workspaces
+  - ssh
+  - istio

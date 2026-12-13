@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "podforge.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "podforge.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "podforge.selectorLabels" . | nindent 4 }}
+  ports:
+    # The "http" name and appProtocol tell Istio what the gateway is talking to.
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+      appProtocol: http

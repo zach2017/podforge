@@ -1,0 +1,11 @@
+# Local state: gateway CA and certificate, image tag, known_hosts.
+/.podforge/
+/config.env
+
+# Build output
+/web/node_modules/
+/web/dist/
+/src/bin/
+
+.DS_Store
+*.swp

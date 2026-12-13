@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# pf-ssh: open an SSH session to a dev pod through the Istio gateway.
+#
+#   scripts/pf-ssh demo-0                  interactive shell in pod demo-0
+#   scripts/pf-ssh demo-0 -- uname -a      run a command
+#   scripts/pf-ssh -i ~/.ssh/work demo-1   use another key
+#   scripts/pf-ssh -A demo-0               forward your ssh-agent (the certificate must allow it)
+#   scripts/pf-ssh --print-config          print a ~/.ssh/config block instead of connecting
+#
+# The key needs a certificate issued in the dashboard and assigned to the
+# pod's workspace. ssh finds it next to the key as <key>-cert.pub.
+#
+# How the connection is made:
+#   ssh -> openssl s_client (TLS, SNI = <pod>.ssh.<domain>) -> Istio gateway
+#       -> the pod's sshd
+# TLS only gets the connection to the right pod. The pod is authenticated by
+# its SSH host certificate (signed by the podforge host CA, checked through
+# the @cert-authority line in .podforge/ssh/known_hosts), and you are
+# authenticated by your SSH certificate.
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+key="${PF_SSH_KEY:-}"
+print_config=false
+ssh_opts=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -i) [ "$#" -ge 2 ] || usage; key="$2"; shift 2 ;;
+    -A) ssh_opts+=(-A); shift ;;
+    --print-config) print_config=true; shift ;;
+    -h|--help) usage ;;
+    -*) die "unknown option $1 (ssh options go after the pod name: pf-ssh POD -- ...)" ;;
+    *) break ;;
+  esac
+done
+
+if ! "${print_config}" && [ "$#" -lt 1 ]; then
+  usage
+fi
+
+need ssh ssh-keygen openssl
+mkdir -p "${STATE_DIR}/ssh"
+known_hosts="${STATE_DIR}/ssh/known_hosts"
+gateway_ca="${STATE_DIR}/tls/ca.crt"
+host_pattern="*.ssh.${BASE_DOMAIN}"
+
+# The host CA's public key, from the ConfigMap scripts/30-secrets.sh publishes
+# (cached; scripts/down.sh and a new CA remove the cache, and a line written
+# for another BASE_DOMAIN is replaced).
+if [ ! -s "${known_hosts}" ] || ! grep -F "@cert-authority ${host_pattern} " "${known_hosts}" >/dev/null; then
+  require_cluster
+  tmp="$(mktemp)"
+  trap 'rm -f "${tmp}"' EXIT
+  k -n "${SYSTEM_NAMESPACE}" get configmap "${SSH_CA_PUBLIC}" -o 'jsonpath={.data.host_ca_pub}' > "${tmp}" \
+    || die "could not read configmap ${SYSTEM_NAMESPACE}/${SSH_CA_PUBLIC}; if it is missing, run scripts/30-secrets.sh (or make secrets)"
+  ssh-keygen -l -f "${tmp}" >/dev/null 2>&1 \
+    || die "configmap ${SYSTEM_NAMESPACE}/${SSH_CA_PUBLIC} does not hold a public key under host_ca_pub"
+  # Key type and key only; the comment is of no use in known_hosts. (read
+  # reports failure when the last line has no newline; the values are still set.)
+  ca_type=""; ca_key=""
+  read -r ca_type ca_key _ < "${tmp}" || true
+  [ -n "${ca_key}" ] || die "configmap ${SYSTEM_NAMESPACE}/${SSH_CA_PUBLIC}: unexpected content under host_ca_pub"
+  ( umask 077; printf '@cert-authority %s %s %s\n' "${host_pattern}" "${ca_type}" "${ca_key}" > "${known_hosts}" )
+  rm -f "${tmp}"
+  trap - EXIT
+fi
+
+# TLS to the gateway; verify its certificate when the local CA is available.
+proxy="openssl s_client -quiet -connect 127.0.0.1:${SSH_PORT} -servername %h"
+if [ -s "${gateway_ca}" ]; then
+  proxy="${proxy} -verify_return_error -CAfile '${gateway_ca}'"
+fi
+# openssl prints the certificate chain on stderr for every connection; hide
+# it unless PF_SSH_DEBUG is set (set it when a connection fails).
+if [ -z "${PF_SSH_DEBUG:-}" ]; then
+  proxy="${proxy} 2>/dev/null"
+fi
+
+if "${print_config}"; then
+  cat <<CFG
+# podforge dev pods: ssh <pod>.ssh.${BASE_DOMAIN}
+Host ${host_pattern}
+  User ${SSH_USER}
+  IdentityFile ${key:-~/.ssh/id_ed25519}
+  IdentitiesOnly yes
+  UserKnownHostsFile ${known_hosts}
+  StrictHostKeyChecking yes
+  ProxyCommand ${proxy}
+CFG
+  exit 0
+fi
+
+pod="$1"; shift
+if [ "${1:-}" = "--" ]; then shift; fi
+case "${pod}" in
+  *."ssh.${BASE_DOMAIN}") host="${pod}" ;;
+  *.*) die "'${pod}' is not a pod of this cluster; use the pod name, for example demo-0" ;;
+  *) host="${pod}.ssh.${BASE_DOMAIN}" ;;
+esac
+
+if [ -z "${key}" ]; then
+  for candidate in "${HOME}/.ssh/id_ed25519" "${HOME}/.ssh/id_ecdsa" "${HOME}/.ssh/id_rsa"; do
+    if [ -f "${candidate}" ]; then key="${candidate}"; break; fi
+  done
+fi
+if [ -z "${key}" ] || [ ! -f "${key}" ]; then
+  die "no SSH key found; pass one with -i or create one: ssh-keygen -t ed25519"
+fi
+if [ ! -f "${key}-cert.pub" ]; then
+  die "no certificate next to ${key}. Issue one in the dashboard ($(dashboard_url), SSH certificates) for $(basename "${key}").pub and save it as ${key}-cert.pub"
+fi
+
+exec ssh \
+  -o "ProxyCommand=${proxy}" \
+  -o "UserKnownHostsFile=${known_hosts}" \
+  -o "GlobalKnownHostsFile=/dev/null" \
+  -o "StrictHostKeyChecking=yes" \
+  -o "IdentitiesOnly=yes" \
+  -o "CertificateFile=${key}-cert.pub" \
+  -i "${key}" \
+  -l "${SSH_USER}" \
+  ${ssh_opts[@]+"${ssh_opts[@]}"} \
+  "${host}" "$@"

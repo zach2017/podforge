@@ -1,0 +1,428 @@
+/*
+ * podforge dashboard styles.
+ *
+ * Built with Tailwind CSS v4 into dist/app.css (see build.mjs). The page is
+ * served with a Content-Security-Policy that forbids inline styles and any
+ * third-party origin, so everything, including the fonts, ships from here.
+ *
+ * Visual language: a workshop bench. Neutral "cold steel" surfaces, and the
+ * colours steel takes on while it is tempered for state:
+ *   cold grey  stopped        straw  heating up (starting, updating)
+ *   blue       at working hardness (running)       red  overheated (error)
+ * Blue/straw/red/grey also stay distinguishable with red-green colour
+ * blindness, which a green/red status scheme does not.
+ */
+@import "tailwindcss" source(none);
+@source "./index.html";
+@source "./app.js";
+
+/* Atkinson Hyperlegible: drawn so that l, I, 1 and O, 0 cannot be confused,
+   which matters for pod names, tokens and key fingerprints. OFL-1.1. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("./fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("./fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+:root {
+  color-scheme: light dark;
+  --pf-page: #f1f2f4;
+  --pf-surface: #fbfbfc;
+  --pf-sunken: #e6e8ec;
+  --pf-rule: #d1d5dc;
+  --pf-ink: #1c1f26;
+  --pf-muted: #59616d;
+  --pf-blue: #27489a;
+  --pf-blue-strong: #1c3676;
+  --pf-on-blue: #ffffff;
+  --pf-blue-tint: #e2e8f7;
+  --pf-straw: #d9a62e;
+  --pf-straw-ink: #6f4e00;
+  --pf-straw-tint: #f7edd2;
+  --pf-heat: #b93122;
+  --pf-heat-strong: #962619;
+  --pf-heat-tint: #f8e1dd;
+  --pf-cold: #8a919c;
+  --pf-violet: #6541a0;
+  --pf-backdrop: rgb(28 31 38 / 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pf-page: #15171c;
+    --pf-surface: #1d2027;
+    --pf-sunken: #101216;
+    --pf-rule: #343a45;
+    --pf-ink: #e8eaee;
+    --pf-muted: #a0a8b4;
+    --pf-blue: #8fadf6;
+    --pf-blue-strong: #b1c6fa;
+    --pf-on-blue: #0e1a3a;
+    --pf-blue-tint: #1e294a;
+    --pf-straw: #e2b44a;
+    --pf-straw-ink: #f0cd7c;
+    --pf-straw-tint: #382d10;
+    --pf-heat: #f47f73;
+    --pf-heat-strong: #f8a199;
+    --pf-heat-tint: #401f1b;
+    --pf-cold: #737b87;
+    --pf-violet: #bda6ec;
+    --pf-backdrop: rgb(0 0 0 / 0.65);
+  }
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-page: var(--pf-page);
+  --color-surface: var(--pf-surface);
+  --color-sunken: var(--pf-sunken);
+  --color-rule: var(--pf-rule);
+  --color-ink: var(--pf-ink);
+  --color-muted: var(--pf-muted);
+  --color-blue: var(--pf-blue);
+  --color-blue-strong: var(--pf-blue-strong);
+  --color-on-blue: var(--pf-on-blue);
+  --color-blue-tint: var(--pf-blue-tint);
+  --color-straw: var(--pf-straw);
+  --color-straw-ink: var(--pf-straw-ink);
+  --color-straw-tint: var(--pf-straw-tint);
+  --color-heat: var(--pf-heat);
+  --color-heat-strong: var(--pf-heat-strong);
+  --color-heat-tint: var(--pf-heat-tint);
+  --color-cold: var(--pf-cold);
+  --color-violet: var(--pf-violet);
+
+  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale: major third on a 16px base. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.3;
+  --text-xl: 1.5625rem;
+  --text-xl--line-height: 1.2;
+  --text-2xl: 1.953rem;
+  --text-2xl--line-height: 1.15;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background: var(--pf-page);
+    color: var(--pf-ink);
+    -webkit-text-size-adjust: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+  body {
+    min-height: 100vh;
+  }
+  /* One focus treatment everywhere: a tempered-violet ring that never
+     depends on the colour of the control underneath. */
+  :focus-visible {
+    outline: 2px solid var(--pf-violet);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  ::selection {
+    background: var(--pf-blue-tint);
+    color: var(--pf-ink);
+  }
+  dialog::backdrop {
+    background: var(--pf-backdrop);
+  }
+  dialog {
+    color: var(--pf-ink);
+  }
+  code,
+  pre,
+  kbd {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+}
+
+@layer components {
+  /* ---- buttons ---------------------------------------------------------- */
+  .btn {
+    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded border border-rule bg-surface px-3 py-1 text-sm font-medium whitespace-nowrap text-ink select-none;
+  }
+  .btn:hover:not(:disabled) {
+    @apply border-muted;
+  }
+  .btn:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  .btn-primary {
+    @apply border-blue bg-blue font-semibold text-on-blue;
+  }
+  .btn-primary:hover:not(:disabled) {
+    @apply border-blue-strong bg-blue-strong;
+  }
+  .btn-danger {
+    @apply border-heat text-heat;
+  }
+  .btn-danger:hover:not(:disabled) {
+    @apply border-heat-strong bg-heat-tint text-heat-strong;
+  }
+  .btn-danger-solid {
+    @apply border-heat bg-heat font-semibold text-surface;
+  }
+  .btn-danger-solid:hover:not(:disabled) {
+    @apply border-heat-strong bg-heat-strong;
+  }
+  .btn-quiet {
+    @apply border-transparent bg-transparent text-violet underline decoration-1 underline-offset-2;
+  }
+  .btn-quiet:hover:not(:disabled) {
+    @apply border-transparent decoration-2;
+  }
+  .btn-sm {
+    @apply min-h-8 px-2 text-xs;
+  }
+
+  /* ---- forms ------------------------------------------------------------ */
+  .field {
+    @apply flex flex-col gap-1;
+  }
+  .field-label {
+    @apply text-sm font-semibold;
+  }
+  .field-hint {
+    @apply text-xs text-muted;
+  }
+  .input {
+    @apply min-h-10 w-full rounded border border-rule bg-surface px-3 py-1.5 text-base text-ink;
+  }
+  .input::placeholder {
+    @apply text-muted opacity-70;
+  }
+  .input:hover {
+    @apply border-muted;
+  }
+  textarea.input {
+    @apply font-mono text-sm leading-snug;
+  }
+  .check {
+    @apply flex items-start gap-2 text-sm;
+  }
+  .check input {
+    @apply mt-0.5 size-4 shrink-0 accent-blue;
+  }
+
+  /* ---- navigation ------------------------------------------------------- */
+  .nav-link {
+    @apply inline-block border-b-2 border-transparent px-1 pt-2 pb-2.5 text-base text-muted no-underline;
+  }
+  .nav-link:hover {
+    @apply text-ink;
+  }
+  .nav-link[aria-current="page"] {
+    @apply border-ink font-semibold text-ink;
+  }
+
+  /* ---- tables ----------------------------------------------------------- */
+  .grid-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+  .grid-table thead th {
+    @apply border-b border-rule px-3 py-2 align-bottom text-xs font-medium text-muted;
+  }
+  .grid-table tbody td,
+  .grid-table tbody th {
+    @apply border-b border-rule px-3 py-2.5 align-top font-normal;
+  }
+  .grid-table tbody tr.detail-row > td {
+    @apply bg-sunken px-3 py-4;
+  }
+  .grid-table .cell-actions {
+    @apply text-right whitespace-nowrap;
+  }
+  .sub-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+  .sub-table th {
+    @apply border-b border-rule px-2 py-1.5 text-xs font-medium text-muted;
+  }
+  .sub-table td {
+    @apply border-b border-rule px-2 py-2 align-middle;
+  }
+  .sub-table tr:last-child td {
+    @apply border-b-0;
+  }
+
+  /* Small screens: every row becomes a labelled block instead of scrolling
+     a wide table sideways. */
+  @media (max-width: 47.99rem) {
+    .grid-table thead,
+    .sub-table thead {
+      @apply sr-only;
+    }
+    .grid-table tbody tr,
+    .sub-table tbody tr {
+      @apply block border-b border-rule py-2;
+    }
+    .grid-table tbody td,
+    .grid-table tbody th,
+    .sub-table td {
+      @apply flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b-0 px-1 py-1;
+    }
+    .grid-table tbody td[data-label]::before,
+    .sub-table td[data-label]::before {
+      content: attr(data-label);
+      @apply w-24 shrink-0 text-xs text-muted;
+    }
+    .grid-table .cell-actions {
+      @apply justify-start pt-2 text-left whitespace-normal;
+    }
+    .grid-table tbody tr.detail-row {
+      @apply py-0;
+    }
+    .grid-table tbody tr.detail-row > td {
+      @apply block px-2 py-3;
+    }
+  }
+
+  /* ---- status ----------------------------------------------------------- */
+  .status {
+    @apply inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap;
+  }
+  .status::before {
+    content: "";
+    @apply size-2 shrink-0 rounded-[2px] bg-current;
+  }
+  .status-running {
+    @apply bg-blue-tint text-blue-strong;
+  }
+  .status-working {
+    @apply bg-straw-tint text-straw-ink;
+  }
+  .status-working::before {
+    @apply bg-straw;
+  }
+  .status-error {
+    @apply bg-heat-tint text-heat-strong;
+  }
+  .status-stopped {
+    @apply bg-sunken text-muted;
+  }
+  .status-stopped::before {
+    @apply bg-cold;
+  }
+
+  /* ---- replica strip ------------------------------------------------------
+     One billet per possible pod. Filled ones exist, the rest are positions
+     the workspace can be scaled to with a click. */
+  .billets {
+    @apply inline-flex items-center gap-1;
+  }
+  .billet {
+    @apply box-border block h-5 w-3.5 cursor-pointer rounded-[3px] border-2 border-cold bg-transparent p-0;
+  }
+  .billet:hover:not(:disabled) {
+    @apply border-ink;
+  }
+  .billet:disabled {
+    @apply cursor-default;
+  }
+  .billet-free {
+    @apply border border-dashed opacity-60;
+  }
+  .billet-free:hover:not(:disabled) {
+    @apply opacity-100;
+  }
+  .billet-ready {
+    @apply border-blue bg-blue;
+  }
+  .billet-working {
+    @apply border-straw bg-straw;
+  }
+  .billet-error {
+    @apply border-heat bg-heat;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .billet-working {
+      animation: pf-heat-up 1.4s ease-in-out infinite;
+    }
+  }
+
+  /* ---- chips, notes, code ------------------------------------------------- */
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-sm border border-rule bg-surface py-0.5 pr-1 pl-2 text-xs;
+  }
+  .chip-plain {
+    @apply pr-2;
+  }
+  .chip button {
+    @apply flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted;
+  }
+  .chip button:hover {
+    @apply bg-heat-tint text-heat-strong;
+  }
+  .note {
+    @apply rounded border border-rule bg-surface px-3 py-2 text-sm;
+  }
+  .note-error {
+    @apply border-heat bg-heat-tint text-heat-strong;
+  }
+  .note-caution {
+    @apply border-straw bg-straw-tint text-straw-ink;
+  }
+  .snippet {
+    @apply overflow-x-auto rounded border border-rule bg-sunken p-3 font-mono text-xs leading-relaxed whitespace-pre;
+  }
+  .mono {
+    @apply font-mono text-xs;
+  }
+
+  /* ---- dialogs ---------------------------------------------------------- */
+  .dialog {
+    @apply m-auto w-[min(36rem,calc(100vw-1.5rem))] rounded-md border border-rule bg-surface p-0;
+  }
+  .dialog-wide {
+    @apply w-[min(46rem,calc(100vw-1.5rem))];
+  }
+  .dialog-body {
+    @apply flex flex-col gap-4 p-5;
+  }
+  .dialog-title {
+    @apply text-lg font-bold;
+  }
+  .dialog-actions {
+    @apply flex flex-wrap justify-end gap-2 border-t border-rule bg-sunken px-5 py-3;
+  }
+
+  /* ---- toasts ----------------------------------------------------------- */
+  .toast {
+    @apply flex items-start gap-3 rounded border border-ink bg-ink px-4 py-3 text-sm text-page;
+  }
+  .toast-error {
+    @apply border-heat bg-heat-tint text-heat-strong;
+  }
+}
+
+@keyframes pf-heat-up {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}

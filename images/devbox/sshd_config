@@ -1,0 +1,80 @@
+# sshd configuration for podforge dev pods.
+#
+# The server runs as the unprivileged workspace user, so only that user can
+# log in, and only with an SSH *certificate*:
+#
+#   1. the certificate must be signed by the podforge user CA
+#      (TrustedUserCAKeys), and
+#   2. one of its principals must be listed in the workspace's
+#      authorized_principals file (AuthorizedPrincipalsFile).
+#
+# Both files are mounted from a ConfigMap the provisioner maintains and are
+# read on every login attempt, so assigning or revoking a certificate in the
+# dashboard needs no restart. Plain public keys and passwords never work.
+#
+# Paths that differ between installations (port, host key, trust files, user)
+# are passed on the command line by podforge-entrypoint.
+
+# --- authentication ---------------------------------------------------------
+PubkeyAuthentication yes
+# Certificates only: a bare key is refused before it is even looked up.
+PubkeyAcceptedAlgorithms ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com
+# The podforge CAs are ed25519 keys.
+CASignatureAlgorithms ssh-ed25519
+AuthorizedKeysFile none
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+HostbasedAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+AuthenticationMethods publickey
+# PAM needs root (and /etc/shadow); certificate checks do not.
+UsePAM no
+# StrictModes would reject the trust files because Kubernetes mounts volume
+# directories group/world accessible. The files come from a read-only,
+# kubelet-managed mount that the workspace user cannot change, which is the
+# property StrictModes exists to verify.
+StrictModes no
+# A client usually offers the bare key and then the certificate, so leave
+# room for a couple of identities before giving up.
+MaxAuthTries 4
+MaxSessions 10
+LoginGraceTime 30
+MaxStartups 10:30:60
+
+# --- crypto -----------------------------------------------------------------
+# Start from this OpenSSH version's defaults and remove the older families
+# (a leading "-" removes; patterns that match nothing are ignored). What stays:
+# curve25519 and post-quantum hybrid key exchange, AEAD ciphers, ETM MACs.
+HostKeyAlgorithms ssh-ed25519-cert-v01@openssh.com,ssh-ed25519
+KexAlgorithms -diffie-hellman-*,ecdh-sha2-nistp*
+Ciphers -*-cbc,*-ctr
+MACs -hmac-sha1*,hmac-md5*,umac-64*,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512
+RekeyLimit 1G 1h
+
+# --- sessions ---------------------------------------------------------------
+# Whether a login may forward ports or its agent is decided per certificate
+# (permit-port-forwarding / permit-agent-forwarding), not globally here.
+AllowTcpForwarding yes
+AllowAgentForwarding yes
+AllowStreamLocalForwarding no
+GatewayPorts no
+PermitTunnel no
+X11Forwarding no
+PermitUserEnvironment no
+PermitTTY yes
+ClientAliveInterval 60
+ClientAliveCountMax 3
+TCPKeepAlive no
+Compression no
+UseDNS no
+PrintMotd no
+PrintLastLog no
+AcceptEnv LANG LC_* COLORTERM
+Subsystem sftp internal-sftp
+
+# --- logging ----------------------------------------------------------------
+# VERBOSE records the certificate id, serial and CA fingerprint of every
+# login, which is the audit trail for "who connected with which certificate".
+SyslogFacility AUTH
+LogLevel VERBOSE

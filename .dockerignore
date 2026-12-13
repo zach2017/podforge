@@ -1,0 +1,8 @@
+# The build context is the repository root; send only what the builds read.
+**
+!src/**
+!web/package.json
+!web/package-lock.json
+!web/build.mjs
+!web/src/**
+src/**/*_test.go

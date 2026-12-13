@@ -1,0 +1,29 @@
+{{- if and .Values.gateway.enabled .Values.gateway.create }}
+# The shared HTTPS entry point. The dashboard and every dev pod's web port
+# are published through it; the provisioner adds one VirtualService per pod.
+# SSH uses per-workspace Gateways on a separate port (created at run time),
+# because a TLS-terminating TCP server routes by SNI per server entry.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: {{ .Values.gateway.name }}
+  namespace: {{ .Values.gateway.namespace }}
+  labels:
+    {{- include "podforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- toYaml .Values.gateway.selector | nindent 4 }}
+  servers:
+    - port:
+        number: {{ .Values.gateway.httpsPort }}
+        name: https
+        protocol: HTTPS
+      # "namespace/host": only routes from these namespaces may bind.
+      hosts:
+        - {{ printf "%s/%s" .Release.Namespace .Values.domain | quote }}
+        - {{ printf "%s/*.%s" .Values.workspaces.namespace .Values.domain | quote }}
+      tls:
+        mode: SIMPLE
+        credentialName: {{ .Values.gateway.tlsCredentialName }}
+        minProtocolVersion: {{ .Values.gateway.minTLSVersion }}
+{{- end }}

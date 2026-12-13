@@ -1,0 +1,173 @@
+# podforge chart values.
+#
+# The scripts in scripts/ create the three Secrets this chart expects
+# (dashboard login, SSH certificate authorities, gateway TLS) and pass the
+# image tags they just built. Everything else has a working default for kind.
+
+images:
+  # Dashboard and provisioner binaries (distroless).
+  control:
+    repository: podforge/control
+    tag: ""            # defaults to the chart appVersion
+  # SSH certificate authority sidecar (contains OpenSSH's ssh-keygen).
+  signer:
+    repository: podforge/signer
+    tag: ""
+  # Default image for dev pods.
+  devbox:
+    repository: podforge/devbox
+    tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# DNS name of the dashboard. Every dev pod is published as
+#   https://<pod>.<domain>        (its HTTP port)
+#   <pod>.ssh.<domain>            (SSH, TLS-wrapped, on the gateway's SSH port)
+# so the gateway certificate must cover <domain>, *.<domain> and *.ssh.<domain>.
+domain: podforge.localhost
+
+# How users reach the ingress gateway from outside the cluster. Only used to
+# print URLs and ssh commands in the dashboard.
+external:
+  host: 127.0.0.1
+  httpsPort: 8443
+  sshPort: 2222
+
+gateway:
+  # false: create no Istio objects at all (reach pods with kubectl port-forward).
+  enabled: true
+  # Create the shared HTTPS Gateway. Set to false to reference one you manage.
+  create: true
+  name: podforge-gateway
+  # Namespace of the ingress gateway pods; the TLS secret must be there too.
+  namespace: istio-ingress
+  # Labels of the ingress gateway pods.
+  selector:
+    istio: ingressgateway
+  # Port numbers of the gateway *Service*.
+  httpsPort: 443
+  sshPort: 2222
+  # kubernetes.io/tls Secret next to the gateway pods.
+  tlsCredentialName: podforge-gateway-tls
+  minTLSVersion: TLSV1_2
+
+dashboard:
+  # Send Strict-Transport-Security. Leave off for *.localhost names (HSTS is
+  # per host name, across all ports); turn on for a real domain.
+  hsts: false
+
+auth:
+  # Secret in the release namespace with the keys
+  #   admin-token   what you type into the sign-in page (>= 16 characters)
+  #   session-key   random key that signs session cookies (>= 32 characters)
+  existingSecret: podforge-auth
+  sessionTTL: 12h
+
+ssh:
+  # Secret in the release namespace with two unencrypted OpenSSH private keys:
+  #   user_ca   signs client certificates
+  #   host_ca   signs the pods' host certificates
+  # It is mounted into the signer sidecar only.
+  caSecret: podforge-ssh-ca
+  defaultUserCertTTL: 8h
+  maxUserCertTTL: 168h
+  hostCertTTL: 8760h
+  # Host certificates are re-issued (and the pods rolled) this long before expiry.
+  hostCertRenewBefore: 720h
+  # How long expired and revoked certificates stay listed.
+  certRetention: 168h
+
+workspaces:
+  namespace: podforge-workspaces
+  # Create the namespace with Pod Security labels. It is kept on `helm
+  # uninstall` because it holds your volumes.
+  createNamespace: true
+  podSecurityStandard: restricted
+  # Image for new workspaces; empty uses images.devbox.
+  defaultImage: ""
+  # Images users may choose. Empty: only the default. ["*"] allows any image
+  # (it must follow the devbox contract, see images/devbox/entrypoint.sh).
+  allowedImages: []
+  maxWorkspaces: 20
+  maxReplicas: 5
+  # Empty uses the cluster's default StorageClass.
+  storageClassName: ""
+  # Container ports of the dev pod.
+  sshPort: 2222
+  httpPort: 8080
+  # The unprivileged user the dev pod runs as; must exist in the image.
+  user: dev
+  uid: 1000
+  gid: 1000
+  # Serve a placeholder page on the HTTP port until you start your own service.
+  welcomeServer: true
+  nodeSelector: {}
+  defaults:
+    replicas: 1
+    cpu: 500m
+    memory: 512Mi
+    homeSize: 2Gi
+  limits:
+    maxCPU: "4"
+    maxMemory: 8Gi
+    maxVolumeSize: 50Gi
+  # Upper bound for everything users can create in the namespace.
+  resourceQuota:
+    enabled: true
+    hard:
+      pods: "40"
+      persistentvolumeclaims: "60"
+      requests.storage: 500Gi
+      limits.cpu: "32"
+      limits.memory: 64Gi
+  limitRange:
+    enabled: true
+  networkPolicy:
+    # Dev pods accept connections from the ingress gateway only.
+    enabled: true
+    # Also limit what dev pods can connect to: DNS and the internet. false
+    # leaves their outgoing connections unrestricted.
+    restrictEgress: true
+    # Address ranges dev pods may not connect to: private networks (these
+    # cover the cluster's pods, Services and nodes, and usually your LAN),
+    # link-local addresses (cloud metadata services) and carrier-grade NAT.
+    # Narrow or remove a range to reach, say, a Git server on your network.
+    egressDenyCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10
+
+# NetworkPolicy for the control pod.
+networkPolicy:
+  enabled: true
+  # Ports of the Kubernetes API as seen from a pod (Service port and the
+  # API server's own port).
+  apiServerPorts:
+    - 443
+    - 6443
+
+# How often every workspace is re-checked against its desired state.
+resyncInterval: 1m
+logLevel: info
+
+resources:
+  dashboard:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+  provisioner:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+  signer:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+
+nameOverride: ""
+fullnameOverride: ""
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

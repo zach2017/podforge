@@ -1,0 +1,14 @@
+# Values for the istio/istiod chart, sized for a laptop cluster.
+autoscaleEnabled: false
+replicaCount: 1
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+meshConfig:
+  # Gateway access logs on stdout: `kubectl -n istio-ingress logs deploy/istio-ingressgateway`.
+  accessLogFile: /dev/stdout
+global:
+  # A PodDisruptionBudget on a single replica would only block node drains.
+  defaultPodDisruptionBudget:
+    enabled: false

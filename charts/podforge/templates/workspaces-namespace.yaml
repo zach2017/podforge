@@ -1,0 +1,56 @@
+{{- $std := .Values.workspaces.podSecurityStandard -}}
+{{- if .Values.workspaces.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.workspaces.namespace }}
+  labels:
+    {{- include "podforge.labels" . | nindent 4 }}
+    # Dev pods run unprivileged; the namespace refuses anything else.
+    pod-security.kubernetes.io/enforce: {{ $std }}
+    pod-security.kubernetes.io/audit: {{ $std }}
+    pod-security.kubernetes.io/warn: {{ $std }}
+  annotations:
+    # The namespace holds the workspaces' volumes: keep it on `helm uninstall`.
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+{{- if .Values.workspaces.resourceQuota.enabled }}
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "podforge.fullname" . }}-workspaces
+  namespace: {{ .Values.workspaces.namespace }}
+  labels:
+    {{- include "podforge.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.workspaces.resourceQuota.hard | nindent 4 }}
+---
+{{- end }}
+{{- if .Values.workspaces.limitRange.enabled }}
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ include "podforge.fullname" . }}-workspaces
+  namespace: {{ .Values.workspaces.namespace }}
+  labels:
+    {{- include "podforge.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      max:
+        cpu: {{ .Values.workspaces.limits.maxCPU | quote }}
+        memory: {{ .Values.workspaces.limits.maxMemory | quote }}
+      # Applied to any container that states no resources of its own, so the
+      # quota above can always be evaluated.
+      default:
+        cpu: {{ .Values.workspaces.defaults.cpu | quote }}
+        memory: {{ .Values.workspaces.defaults.memory | quote }}
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+    - type: PersistentVolumeClaim
+      max:
+        storage: {{ .Values.workspaces.limits.maxVolumeSize | quote }}
+{{- end }}
