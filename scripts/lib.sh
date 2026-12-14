@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # config.env holds KEY=VALUE lines. It is read as data, never executed. A
 # variable that is already set in the environment wins, so
 # `HTTPS_PORT=9443 scripts/up.sh` works for a one-off.
-_settings=" CLUSTER_NAME BASE_DOMAIN HTTPS_PORT SSH_PORT ISTIO_VERSION KIND_NODE_IMAGE USE_MKCERT HELM_EXTRA_ARGS "
+_settings=" CLUSTER_NAME BASE_DOMAIN HTTPS_PORT SSH_PORT ISTIO_VERSION ISTIO_CHARTS_REPO KIND_NODE_IMAGE USE_MKCERT HELM_EXTRA_ARGS "
 _config_error() { printf 'error: config.env: %s\n' "$*" >&2; exit 1; }
 if [ -f "${ROOT}/config.env" ]; then
   while IFS= read -r _line || [ -n "${_line}" ]; do
@@ -48,6 +48,7 @@ fi
 : "${HTTPS_PORT:=8443}"
 : "${SSH_PORT:=2222}"
 : "${ISTIO_VERSION:=1.32.1}"
+: "${ISTIO_CHARTS_REPO:=https://blob.istio.io/istio-release/charts}"
 : "${KIND_NODE_IMAGE:=}"
 : "${USE_MKCERT:=auto}"
 : "${HELM_EXTRA_ARGS:=}"
@@ -59,6 +60,7 @@ _re_name='^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$'
 _re_domain='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 _re_version='^[0-9]+\.[0-9]+\.[0-9]+$'
 _re_port='^[1-9][0-9]{0,4}$'
+_re_repo='^(https?|oci)://[A-Za-z0-9._~:/@%+-]+$'
 if ! [[ "${CLUSTER_NAME}" =~ ${_re_name} ]]; then
   _setting_error "CLUSTER_NAME must consist of lower-case letters, digits and dashes (got '${CLUSTER_NAME}')"
 fi
@@ -67,6 +69,9 @@ if ! [[ "${BASE_DOMAIN}" =~ ${_re_domain} ]] || [ "${#BASE_DOMAIN}" -gt 200 ]; t
 fi
 if ! [[ "${ISTIO_VERSION}" =~ ${_re_version} ]]; then
   _setting_error "ISTIO_VERSION must look like 1.32.1 (got '${ISTIO_VERSION}')"
+fi
+if ! [[ "${ISTIO_CHARTS_REPO}" =~ ${_re_repo} ]]; then
+  _setting_error "ISTIO_CHARTS_REPO must be an https:// chart repository or an oci:// registry path (got '${ISTIO_CHARTS_REPO}')"
 fi
 for _port in HTTPS_PORT SSH_PORT; do
   if ! [[ "${!_port}" =~ ${_re_port} ]] || [ "${!_port}" -gt 65535 ]; then
@@ -80,7 +85,7 @@ case "${USE_MKCERT}" in
   auto|no) ;;
   *) _setting_error "USE_MKCERT must be 'auto' or 'no' (got '${USE_MKCERT}')" ;;
 esac
-unset _port _re_name _re_domain _re_version _re_port
+unset _port _re_name _re_domain _re_version _re_port _re_repo
 
 # Fixed names. They are referenced by the chart's defaults; change them
 # together with the chart values if you must. (Used by the scripts that
@@ -106,9 +111,10 @@ NODEPORT_SSH=32222
 }
 
 KUBE_CONTEXT="kind-${CLUSTER_NAME}"
-# Local state: the gateway's CA and certificate, the image tag, known_hosts.
+# Local state: the gateway's CA and certificate, the downloaded Istio charts,
+# the image tag, known_hosts.
 STATE_DIR="${PODFORGE_STATE_DIR:-${ROOT}/.podforge}"
-export ROOT CLUSTER_NAME BASE_DOMAIN HTTPS_PORT SSH_PORT ISTIO_VERSION KUBE_CONTEXT STATE_DIR
+export ROOT CLUSTER_NAME BASE_DOMAIN HTTPS_PORT SSH_PORT ISTIO_VERSION ISTIO_CHARTS_REPO KUBE_CONTEXT STATE_DIR
 
 if [ -t 2 ]; then
   _bold=$'\033[1m'; _dim=$'\033[2m'; _red=$'\033[31m'; _yellow=$'\033[33m'; _reset=$'\033[0m'

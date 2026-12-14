@@ -18,6 +18,7 @@ SSH with short-lived certificates. Everything runs on a local
 ```
 make up        # kind cluster, Istio, secrets, images, podforge
 make token     # admin token for the dashboard
+kubectl --context kind-podforge -n podforge-workspaces port-forward pod/demo-0 3000:3000
 make smoke     # end-to-end check through the gateway
 ```
 
@@ -145,7 +146,8 @@ make up
 This creates the cluster, installs Istio 1.32 from its Helm charts, generates
 the secrets, builds three images, loads them into kind and installs the chart.
 The first run takes a few minutes, mostly image pulls. Re-running it is safe
-and is also how you apply changes.
+and is also how you apply changes. The Istio charts are downloaded once, into
+`.podforge/charts`; your own `helm repo` list is not used or changed.
 
 1. Open <https://podforge.localhost:8443> and sign in with the token that
    `make token` prints. The browser warns about the certificate until you
@@ -244,8 +246,8 @@ end when the pod restarts or the user disconnects.
 ## Configuration
 
 `config.env` (copy `config.env.example`) sets the cluster name, the domain,
-the two local ports and the Istio version. Environment variables win over the
-file: `HTTPS_PORT=9443 make up`.
+the two local ports, the Istio version and where its charts are downloaded
+from. Environment variables win over the file: `HTTPS_PORT=9443 make up`.
 
 Everything else is a Helm value in [`charts/podforge/values.yaml`](charts/podforge/values.yaml):
 resource limits and defaults for workspaces, how many replicas and workspaces
@@ -361,6 +363,15 @@ the scripts pick it up automatically.
 **`make up` says a port is in use.** Set `HTTPS_PORT` / `SSH_PORT` in
 `config.env`.
 
+**`make up` stops while downloading the Istio charts.** Helm's own message,
+printed just above the error, says why. The charts come from
+`https://blob.istio.io/istio-release/charts`, and from Istio's OCI registry
+`ghcr.io/istio/release/charts` if that fails; a firewall or proxy has to let
+one of the two through. `ISTIO_CHARTS_REPO` in `config.env` can point at a
+mirror instead. (Istio's former chart location on Google Cloud Storage is
+being shut down in December 2026 and never had the charts for Istio 1.31 or
+later.)
+
 **The control pod does not become ready.** `make status`, then
 `kubectl --context kind-podforge -n podforge-system logs deploy/podforge --all-containers`.
 The pod cannot start without its secrets (`make secrets` creates them); the
@@ -404,4 +415,24 @@ web/                  dashboard: HTML, Tailwind CSS, vanilla JavaScript
 hack/                 tests and validation that need no cluster
 docs/                 the screenshot above
 ```
-# podforge
+
+Your install is up: the gateway, Istio and the podforge control pod are all running. `demo-0` was only my example name, and no pod exists until you create a workspace.
+
+**Start a pod**
+
+1. Run `make token` and copy the token.
+2. Open `https://podforge.localhost:8443` in Chrome or Firefox (Safari cannot open `.localhost` names). Accept the certificate warning and sign in; `make trust-ca` shows how to stop the warnings.
+3. Click **Create workspace**, name it `demo`, and create it. Pod `demo-0` starts; raise **Pods** in that dialog for more.
+
+**Reach it**
+
+No port forward is needed for the usual cases: kind already publishes the gateway on your Mac, and the gateway routes to every pod by name.
+
+- **Web page:** `https://demo-0.podforge.localhost:8443`
+- **Shell:** in the dashboard, go to **SSH certificates**, click **Issue certificate**, follow the commands it shows, then run `scripts/pf-ssh demo-0`.
+- **Any other port:** `kubectl --context kind-podforge -n podforge-workspaces port-forward pod/demo-0 3000:3000`
+- **Everything that is running:** `make status`
+
+`make smoke` checks the whole path for you; it creates and deletes a temporary workspace.
+
+By "local desktop", do you mean this Mac, or a different computer on your network? The second needs extra setup.
