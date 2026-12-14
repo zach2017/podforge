@@ -1050,6 +1050,10 @@ func TestAPIEndToEnd(t *testing.T) {
 	if code != 200 || get(meta, "ssh", "user") != "dev" || !strings.HasPrefix(get(meta, "ssh", "knownHosts").(string), "@cert-authority *.ssh.podforge.localhost ssh-ed25519 ") {
 		t.Fatalf("meta: %d %v", code, meta)
 	}
+	if setup, _ := get(meta, "ssh", "clientSetup").(string); !strings.Contains(setup, get(meta, "ssh", "knownHosts").(string)) ||
+		!strings.Contains(setup, "Host *.ssh.podforge.localhost\n") {
+		t.Fatalf("meta.ssh.clientSetup does not carry the known_hosts line and the Host block: %q", setup)
+	}
 	if code, body := c.do("POST", "/api/v1/volumes", map[string]any{"name": "data", "size": "1Gi"}, nil); code != 201 {
 		t.Fatalf("create volume: %d %v", code, body)
 	}

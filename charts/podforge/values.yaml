@@ -1,8 +1,9 @@
 # podforge chart values.
 #
-# The scripts in scripts/ create the three Secrets this chart expects
+# The scripts in deploy/ create the three Secrets this chart expects
 # (dashboard login, SSH certificate authorities, gateway TLS) and pass the
-# image tags they just built. Everything else has a working default for kind.
+# images they just built and how the gateway is reached. Everything else has
+# a default that works on a local kind cluster and on a cloud cluster alike.
 
 images:
   # Dashboard and provisioner binaries (distroless).
@@ -138,6 +139,20 @@ workspaces:
       - 192.168.0.0/16
       - 169.254.0.0/16
       - 100.64.0.0/10
+    # More egress rules for dev pods, in NetworkPolicy syntax, for what the
+    # two rules above do not cover. DNS is allowed to the pods labelled
+    # k8s-app=kube-dns in kube-system; a cluster with a node-local DNS cache
+    # (it answers on a link-local address, which is denied above) or with
+    # another DNS setup needs its own rule:
+    #
+    #   extraEgress:
+    #     - to:
+    #         - ipBlock:
+    #             cidr: 169.254.20.10/32
+    #       ports:
+    #         - {port: 53, protocol: UDP}
+    #         - {port: 53, protocol: TCP}
+    extraEgress: []
 
 # NetworkPolicy for the control pod.
 networkPolicy:

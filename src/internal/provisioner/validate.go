@@ -12,7 +12,12 @@ import (
 var (
 	dnsLabelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	domainRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
-	imageRe    = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
+	// A host name or IPv4 address users type or paste: it ends up in URLs and
+	// in the ssh client configuration shown in the dashboard.
+	hostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	// A Unix login name.
+	userRe  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	imageRe = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
 
 	// Workspace names become StatefulSet, Service and host names with a
 	// "-<ordinal>" suffix, so they are kept short and must start with a letter.

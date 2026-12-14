@@ -1,0 +1,26 @@
+# GATEWAY_SERVICE_TYPE=LoadBalancer: the gateway behind a load balancer of
+# the cloud the cluster runs in (the default for anything but kind).
+#
+# Two things about the load balancer come from config.env and are added by
+# deploy/10-istio.sh, so they are not in this file:
+#
+#   service.ports                     HTTPS_PORT and SSH_PORT
+#   service.loadBalancerSourceRanges  GATEWAY_SOURCE_RANGES
+#
+# Both ports carry TLS that the gateway itself terminates, so the load
+# balancer must pass TCP through untouched (layer 4, no TLS termination, no
+# HTTP mode).
+service:
+  type: LoadBalancer
+  # Keep the client address and skip a second hop between nodes.
+  externalTrafficPolicy: Local
+  # Clouds configure their load balancers through annotations. Uncomment what
+  # fits and check your provider's documentation for the current names.
+  annotations: {}
+  #   # AWS (EKS) with the AWS Load Balancer Controller: an internet-facing
+  #   # Network Load Balancer.
+  #   service.beta.kubernetes.io/aws-load-balancer-type: external
+  #   service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+  #   service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+  #   # Azure (AKS): an internal load balancer instead of a public one.
+  #   service.beta.kubernetes.io/azure-load-balancer-internal: "true"

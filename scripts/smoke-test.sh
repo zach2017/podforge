@@ -2,21 +2,24 @@
 # End-to-end check of a running installation, through the real gateway:
 #
 #   sign in -> create a workspace -> wait for its pod -> fetch its web page
-#   over HTTPS -> issue a certificate -> log in over SSH -> revoke the
+#   over HTTPS -> issue a certificate -> log in over SSH -> check from inside
+#   the pod that it has DNS and cannot reach the control pod -> revoke the
 #   certificate -> confirm SSH is refused -> delete the workspace.
 #
 # It uses a throw-away SSH key and a workspace called "smoke" and removes
-# both again. Needs curl in addition to the usual tools.
+# both again. Needs curl in addition to the usual tools. It works against
+# whatever cluster PODFORGE_CONTEXT names. Before DNS points at a new load
+# balancer, name its address for this one run:
+#
+#   EXTERNAL_HOST=<address> scripts/smoke-test.sh
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cluster
 need curl ssh ssh-keygen openssl
+announce_cluster
 
 WS="smoke"
 POD="${WS}-0"
-ca="${STATE_DIR}/tls/ca.crt"
-[ -s "${ca}" ] || die "gateway CA not found at ${ca}; run scripts/30-secrets.sh"
-
 work="$(mktemp -d)"
 jar="${work}/cookies"
 cleanup() {
@@ -25,11 +28,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# curl against a host name that only exists behind the gateway on localhost.
+# The gateway's certificate is checked against the local CA when this
+# checkout generated it, and against the system's trust store otherwise
+# (GATEWAY_TLS=existing).
+ca="${STATE_DIR}/tls/ca.crt"
+trust=()
+if [ "${GATEWAY_TLS}" = "generate" ]; then
+  [ -s "${ca}" ] || die "gateway CA not found at ${ca}; run deploy/20-secrets.sh (make secrets)"
+  trust=(--cacert "${ca}")
+fi
+
+# curl a host name of the installation: the request goes to EXTERNAL_HOST
+# (the gateway), whatever DNS says about the name, with the name as SNI.
 web() { # host, then curl arguments
   local host="$1"; shift
-  curl --silent --show-error --max-time 20 --cacert "${ca}" \
-    --resolve "${host}:${HTTPS_PORT}:127.0.0.1" "$@"
+  curl --silent --show-error --max-time 20 ${trust[@]+"${trust[@]}"} \
+    --connect-to "${host}:${HTTPS_PORT}:${EXTERNAL_HOST}:${HTTPS_PORT}" "$@"
 }
 api() { # method, path, [json body]
   local method="$1" path="$2" body="${3:-}"
@@ -48,14 +62,33 @@ field() { # first occurrence of a JSON string field: field NAME < json
 }
 pass() { printf '    ok    %s\n' "$*" >&2; }
 fail() { printf '    FAIL  %s\n' "$*" >&2; exit 1; }
+# A finding about the cluster that the remaining checks do not depend on:
+# reported, counted, and the run goes on.
+findings=0
+finding() { printf '    FAIL  %s\n' "$*" >&2; findings=$((findings + 1)); }
+skip() { printf '    --    %s\n' "$*" >&2; }
 
 step "Smoke test against $(dashboard_url)"
 
 # "|| true" throughout: a failed request must end in a FAIL line that says
 # what was being checked, not in a bare curl error.
 code="$(web "${BASE_DOMAIN}" --output /dev/null --write-out '%{http_code}' "https://${BASE_DOMAIN}:${HTTPS_PORT}/")" || true
-[ "${code}" = "200" ] || fail "$(dashboard_url) answered HTTP ${code:-000} (000 means no connection); is the gateway up? Try scripts/status.sh"
-pass "dashboard is served over HTTPS with a certificate from the local CA"
+if [ "${code}" != "200" ]; then
+  if [ "${code:-000}" = "000" ] && [ "${GATEWAY_SERVICE_TYPE}" = "LoadBalancer" ]; then
+    printf '    %s\n' "No connection to ${EXTERNAL_HOST}:${HTTPS_PORT}. Behind a load balancer the usual reasons are:" \
+      "  - this machine's address is not in GATEWAY_SOURCE_RANGES (${GATEWAY_SOURCE_RANGES:-not set})" >&2
+    if [ "${EXTERNAL_HOST}" = "${BASE_DOMAIN}" ]; then
+      printf '    %s\n' "  - DNS for ${BASE_DOMAIN} does not point at the load balancer yet; until it does:" \
+        "      EXTERNAL_HOST=<address of the load balancer> scripts/smoke-test.sh" >&2
+    fi
+  fi
+  fail "$(dashboard_url) answered HTTP ${code:-000} (000 means no connection); is the gateway up? Try scripts/status.sh"
+fi
+if [ "${GATEWAY_TLS}" = "generate" ]; then
+  pass "dashboard is served over HTTPS with a certificate from the local CA"
+else
+  pass "dashboard is served over HTTPS with a certificate this machine trusts"
+fi
 
 token="$(admin_token)" || fail "could not read the admin token from secret ${SYSTEM_NAMESPACE}/${AUTH_SECRET}"
 out="$(api POST /api/v1/session "{\"token\":\"${token}\"}")" || true
@@ -112,6 +145,45 @@ done
 [ -n "${ssh_ok}" ] || fail "SSH login did not succeed within 90 s (PF_SSH_DEBUG=1 scripts/pf-ssh -i ${work}/id ${POD})"
 pass "SSH login through the gateway works; the host was verified through the host CA"
 
+# From inside the pod, over the SSH session that was just shown to work: what
+# the pod's NetworkPolicy has to allow, and what it has to stop. Neither can
+# be seen from outside the cluster.
+in_pod() { bash "${ROOT}/scripts/pf-ssh" -i "${work}/id" "${POD}" -- "${ssh_test_opts[@]}" "$@" 2>/dev/null; }
+
+dns="$(in_pod 'if getent hosts kubernetes.default.svc >/dev/null 2>&1; then echo resolved; else echo unresolved; fi')" || true
+case "${dns}" in
+  resolved) pass "the pod can resolve names (cluster DNS)" ;;
+  unresolved) finding "the pod cannot resolve names. Its NetworkPolicy allows DNS to the pods labelled k8s-app=kube-dns in kube-system; a cluster with a node-local DNS cache or another DNS setup needs a rule of its own in workspaces.networkPolicy.extraEgress (README, \"Deploying on AKS, EKS or another cluster\")" ;;
+  *) skip "could not check DNS inside the pod" ;;
+esac
+
+# The control pod only accepts connections from the ingress gateway. A dev
+# pod that gets through shows that nothing enforces the NetworkPolicies.
+target=""
+if k -n "${SYSTEM_NAMESPACE}" get networkpolicy "${RELEASE}" >/dev/null 2>&1; then
+  target="$(k -n "${SYSTEM_NAMESPACE}" get endpointslices -l "kubernetes.io/service-name=${RELEASE}" \
+    -o 'jsonpath={.items[0].endpoints[0].addresses[0]} {.items[0].ports[0].port}' 2>/dev/null)" || true
+fi
+# (The pattern is in a variable so that every bash version reads it alike.)
+address_and_port='^[0-9A-Fa-f:.]+ [0-9]+$'
+if [[ "${target}" =~ ${address_and_port} ]]; then
+  reach=""
+  for _ in 1 2 3; do
+    # A new pod's policy can take a moment to be in force: ask again before
+    # believing "open".
+    reach="$(in_pod "if timeout 5 bash -c 'exec 3<>/dev/tcp/${target% *}/${target#* }' 2>/dev/null; then echo open; else echo blocked; fi")" || true
+    [ "${reach}" = "open" ] || break
+    sleep 3
+  done
+  case "${reach}" in
+    blocked) pass "the pod cannot reach the control pod: NetworkPolicies are enforced" ;;
+    open) finding "the pod can connect to the control pod (${target% *} port ${target#* }): this cluster does not enforce NetworkPolicies, so dev pods are not kept apart from each other, from the control pod or from the cluster's network. Turn on network policy support in the cluster (README, \"Deploying on AKS, EKS or another cluster\")" ;;
+    *) skip "could not check from inside the pod whether NetworkPolicies are enforced" ;;
+  esac
+else
+  skip "NetworkPolicy enforcement not checked (the control pod's policy is turned off, or its address is unknown)"
+fi
+
 api DELETE "/api/v1/certificates/${cert_id}" | grep '"revoked":true' >/dev/null || fail "could not revoke the certificate"
 denied=""
 err=""
@@ -139,4 +211,8 @@ for _ in $(seq 1 15); do
 done
 [ "${gone}" = "404" ] || fail "workspace ${WS} still exists 30 s after deleting it (HTTP ${gone})"
 pass "deleted workspace ${WS} and its home volume"
+if [ "${findings}" -gt 0 ]; then
+  step "The installation answers, but ${findings} check(s) failed (see FAIL above)"
+  exit 1
+fi
 step "All checks passed"

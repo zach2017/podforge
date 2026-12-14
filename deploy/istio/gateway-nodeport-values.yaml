@@ -1,0 +1,25 @@
+# GATEWAY_SERVICE_TYPE=NodePort: the gateway on fixed node ports. This is
+# what the local kind cluster uses; cluster/kind/cluster.yaml maps the two
+# ports to localhost.
+#
+# The nodePort numbers must match NODEPORT_HTTPS and NODEPORT_SSH in
+# scripts/lib.sh.
+service:
+  type: NodePort
+  ports:
+    - name: status-port
+      port: 15021
+      protocol: TCP
+      targetPort: 15021
+    # Dashboard and per-pod web pages. Unprivileged target port inside the pod.
+    - name: https
+      port: 443
+      protocol: TCP
+      targetPort: 8443
+      nodePort: 30443
+    # SSH wrapped in TLS; the gateway picks the pod by SNI.
+    - name: tls-ssh
+      port: 2222
+      protocol: TCP
+      targetPort: 2222
+      nodePort: 32222

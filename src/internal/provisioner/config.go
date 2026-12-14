@@ -184,6 +184,9 @@ func (c *Config) Validate() error {
 	}
 	need(dnsLabelRe.MatchString(c.Namespace), "namespace must be a DNS label")
 	need(domainRe.MatchString(c.BaseDomain), "baseDomain must be a DNS name such as podforge.localhost")
+	need(hostRe.MatchString(c.External.Host), "external.host must be a host name or an IPv4 address")
+	need(validPort(c.External.HTTPSPort) && validPort(c.External.SSHPort), "external.httpsPort and sshPort must be port numbers")
+	need(userRe.MatchString(c.Workspaces.User), "workspaces.user must be a Unix user name")
 	need(c.Workspaces.DefaultImage != "", "workspaces.defaultImage is required")
 	for _, img := range append([]string{c.Workspaces.DefaultImage}, c.Workspaces.AllowedImages...) {
 		need(img == "*" || imageRe.MatchString(img), fmt.Sprintf("%q is not a valid image reference", img))
@@ -225,6 +228,8 @@ func (c *Config) Validate() error {
 	}
 	return nil
 }
+
+func validPort(p int) bool { return p >= 1 && p <= 65535 }
 
 func errText(err error) string {
 	if err == nil {

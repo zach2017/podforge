@@ -91,5 +91,9 @@ spec:
             except:
               {{- toYaml . | nindent 14 }}
             {{- end }}
+    {{- with .Values.workspaces.networkPolicy.extraEgress }}
+    # workspaces.networkPolicy.extraEgress
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
   {{- end }}
 {{- end }}

@@ -256,10 +256,11 @@ func (a *api) meta(w http.ResponseWriter, r *http.Request) error {
 			"userCAFingerprint": ca.UserCAFingerprint,
 			"hostCAPublicKey":   ca.HostCAPublicKey,
 			"hostCAFingerprint": ca.HostCAFingerprint,
-			// One line for ~/.ssh/known_hosts: trust every pod's host key
-			// because the host CA signed it, instead of trusting on first use.
-			"knownHosts":  "@cert-authority *.ssh." + cfg.BaseDomain + " " + ca.HostCAPublicKey,
-			"hostPattern": "*.ssh." + cfg.BaseDomain,
+			"knownHosts":        cfg.sshKnownHostsLine(ca.HostCAPublicKey),
+			"knownHostsFile":    clientKnownHostsFile,
+			"hostPattern":       cfg.sshHostPattern(),
+			// Shell commands that set up an OpenSSH client; see clientsetup.go.
+			"clientSetup": cfg.sshClientSetup(ca.HostCAPublicKey),
 		},
 	})
 	return nil

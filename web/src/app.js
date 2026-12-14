@@ -948,23 +948,29 @@ function showIssued(issued) {
 
   const pod = cert.workspaces.length ? `${cert.workspaces[0]}-0` : "<pod>";
   const host = `${pod}.ssh.${state.meta.baseDomain}`;
+  const plainSsh = [
+    "",
+    "# For plain ssh, scp or an editor, first run the commands under",
+    '# "Set up your SSH client" on the SSH certificates page. Then:',
+  ];
   $("#issued-usage").textContent = hasKey
     ? [
         "# Move both downloaded files into ~/.ssh, then:",
         `chmod 600 ~/.ssh/${keyFile}`,
-        `ssh -i ~/.ssh/${keyFile} ${host}`,
         "",
-        "# ssh picks up the certificate because it sits next to the key as",
-        `# ${certFile}. First time on this machine? Follow`,
-        '# "Set up your SSH client" on the SSH certificates page.',
+        "# Connect, from the podforge folder:",
+        `scripts/pf-ssh -i ~/.ssh/${keyFile} ${pod}`,
+        ...plainSsh,
+        `ssh -i ~/.ssh/${keyFile} ${host}`,
       ].join("\n")
     : [
         "# Put the certificate next to the key it was issued for, named <key>-cert.pub:",
         `mv ~/Downloads/${certFile} ~/.ssh/id_ed25519-cert.pub`,
-        `ssh ${host}`,
         "",
-        "# First time on this machine? Follow",
-        '# "Set up your SSH client" on the SSH certificates page.',
+        "# Connect, from the podforge folder:",
+        `scripts/pf-ssh ${pod}`,
+        ...plainSsh,
+        `ssh ${host}`,
       ].join("\n");
   dialog.showModal();
 }
@@ -1005,19 +1011,10 @@ function onAssign(event) {
 }
 
 function renderConnectHelp() {
-  const { ssh, external, baseDomain } = state.meta;
-  $("#connect-known-hosts").textContent = ssh.knownHosts;
-  $("#connect-config").textContent = [
-    `Host ${ssh.hostPattern}`,
-    `  User ${ssh.user}`,
-    "  IdentityFile ~/.ssh/id_ed25519",
-    "  CertificateFile ~/.ssh/id_ed25519-cert.pub",
-    "  IdentitiesOnly yes",
-    "  UserKnownHostsFile ~/.ssh/known_hosts_podforge",
-    "  StrictHostKeyChecking yes",
-    "  # TLS to the gateway picks the pod by host name; SSH runs inside it.",
-    `  ProxyCommand sh -c 'openssl s_client -quiet -connect ${external.host}:${external.sshPort} -servername %h 2>/dev/null'`,
-  ].join("\n");
+  const { ssh, baseDomain } = state.meta;
+  // The commands come from the API so that what users paste is exactly what
+  // the server-side tests run.
+  $("#connect-setup").textContent = ssh.clientSetup;
   const example = state.workspaces.length ? `${state.workspaces[0].name}-0` : "demo-0";
   $("#connect-command").textContent = `ssh ${example}.ssh.${baseDomain}`;
 }

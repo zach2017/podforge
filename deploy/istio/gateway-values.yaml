@@ -1,31 +1,10 @@
-# Values for the istio/gateway chart (release "istio-ingressgateway", which
-# gives the pods the label istio=ingressgateway that podforge selects).
-#
-# One gateway pod, published on fixed NodePorts that kind maps to localhost.
-# The two nodePort numbers must match NODEPORT_HTTPS and NODEPORT_SSH in
-# scripts/lib.sh (which fill in deploy/kind/cluster.yaml).
+# Values for the istio/gateway chart, common to every cluster (release
+# "istio-ingressgateway", which gives the pods the label istio=ingressgateway
+# that podforge selects). How the gateway is published is in one of the two
+# files next to this one, chosen by GATEWAY_SERVICE_TYPE.
 autoscaling:
   enabled: false
 replicaCount: 1
-service:
-  type: NodePort
-  ports:
-    - name: status-port
-      port: 15021
-      protocol: TCP
-      targetPort: 15021
-    # Dashboard and per-pod web pages. Unprivileged target port inside the pod.
-    - name: https
-      port: 443
-      protocol: TCP
-      targetPort: 8443
-      nodePort: 30443
-    # SSH wrapped in TLS; the gateway picks the pod by SNI.
-    - name: tls-ssh
-      port: 2222
-      protocol: TCP
-      targetPort: 2222
-      nodePort: 32222
 resources:
   requests:
     cpu: 50m

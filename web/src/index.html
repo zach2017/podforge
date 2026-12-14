@@ -155,21 +155,19 @@
           <div class="mt-3 flex flex-col gap-4 text-sm">
             <p>SSH reaches a pod through the Istio gateway: the connection is wrapped in TLS so the gateway can route it by host name, and the pod's sshd then checks your certificate. Do this once per machine.</p>
             <div>
-              <p class="font-semibold">1. Trust the host certificate authority</p>
-              <p class="mt-1 text-muted">Save this line as <code>~/.ssh/known_hosts_podforge</code>. Your client then recognises every pod without asking.</p>
-              <pre id="connect-known-hosts" class="snippet mt-2" tabindex="0"></pre>
-              <button class="btn btn-sm mt-2" type="button" data-copy="#connect-known-hosts">Copy line</button>
+              <p class="font-semibold">1. Run this once in a terminal</p>
+              <p class="mt-1 text-muted">It saves the host certificate authority as <code>~/.ssh/known_hosts_podforge</code>, so your client recognises every pod without asking, and adds a block for the pods to <code>~/.ssh/config</code> (left alone if it is already there). Running it again is safe.</p>
+              <pre id="connect-setup" class="snippet mt-2" tabindex="0"></pre>
+              <button class="btn btn-sm mt-2" type="button" data-copy="#connect-setup">Copy commands</button>
             </div>
             <div>
-              <p class="font-semibold">2. Add the pods to <code>~/.ssh/config</code></p>
-              <p class="mt-1 text-muted">Point <code>IdentityFile</code> and <code>CertificateFile</code> at your key and the certificate you downloaded.</p>
-              <pre id="connect-config" class="snippet mt-2" tabindex="0"></pre>
-              <button class="btn btn-sm mt-2" type="button" data-copy="#connect-config">Copy config</button>
+              <p class="font-semibold">2. Put your certificate next to your key</p>
+              <p class="mt-1 text-muted">The block expects the key <code>~/.ssh/id_ed25519</code> with its certificate saved as <code>~/.ssh/id_ed25519-cert.pub</code>. For a key with another name, pass it with <code>ssh -i</code> (the certificate is looked up next to it), or change <code>IdentityFile</code> and <code>CertificateFile</code> in <code>~/.ssh/config</code>.</p>
             </div>
             <div>
               <p class="font-semibold">3. Connect</p>
               <pre id="connect-command" class="snippet mt-2" tabindex="0"></pre>
-              <p class="mt-2 text-muted">From the project folder, <code>scripts/pf-ssh &lt;pod&gt;</code> does all of this for you.</p>
+              <p class="mt-2 text-muted">From the project folder, <code>scripts/pf-ssh &lt;pod&gt;</code> connects without any of this setup.</p>
             </div>
           </div>
         </details>

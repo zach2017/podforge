@@ -4,6 +4,13 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cluster
 
+step "Cluster"
+announce_cluster
+if [ "${GATEWAY_SERVICE_TYPE}" = "LoadBalancer" ]; then
+  address="$(gateway_address)"
+  info "gateway load balancer: ${address:-not assigned yet}"
+fi
+
 step "Control plane (${SYSTEM_NAMESPACE})"
 k -n "${SYSTEM_NAMESPACE}" get pods -o wide 2>&1 | sed 's/^/    /' >&2
 

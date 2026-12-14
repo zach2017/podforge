@@ -9,8 +9,11 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need openssl
+if [ "${GATEWAY_TLS}" = "existing" ]; then
+  die "GATEWAY_TLS=existing: the gateway uses a certificate you manage, so there is no local CA to trust"
+fi
 ca="${STATE_DIR}/tls/ca.crt"
-[ -s "${ca}" ] || die "no CA certificate at ${ca}; run scripts/30-secrets.sh first"
+[ -s "${ca}" ] || die "no CA certificate at ${ca}; run deploy/20-secrets.sh first (make secrets)"
 
 # A certificate made with mkcert is trusted through mkcert's own installer.
 if openssl x509 -in "${ca}" -noout -subject 2>/dev/null | grep -i 'mkcert' >/dev/null; then
@@ -23,6 +26,10 @@ and undo that later with:
 MSG
   exit 0
 fi
+
+# The name the certificate has in a trust store.
+ca_name="$(openssl x509 -in "${ca}" -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/^ *commonName *= *//p')"
+ca_name="${ca_name:-the podforge local CA}"
 
 cat <<MSG
 CA certificate: ${ca}
@@ -46,5 +53,5 @@ Firefox and Chrome on Linux keep their own stores:
   Firefox: Settings > Privacy & Security > Certificates > View Certificates > Authorities > Import
   Chrome:  chrome://certificate-manager > Local certificates > Custom > Trusted Certificates > Import
 
-To stop trusting it later, remove "podforge local CA (${CLUSTER_NAME})" from the same store.
+To stop trusting it later, remove "${ca_name}" from the same store.
 MSG

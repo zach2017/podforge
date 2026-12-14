@@ -22,6 +22,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -205,9 +206,31 @@ async def main(BASE):
         await page.click("#dlg-cert button[type=submit]")
         await page.wait_for_selector("#dlg-issued[open]")
         await expect(page.locator("#issued-private")).to_be_hidden()
+        usage = await page.inner_text("#issued-usage")
+        assert "scripts/pf-ssh <pod>" in usage and "Set up your SSH client" in usage, usage
         await page.keyboard.press("Escape")
         await expect(page.locator("#dlg-issued")).not_to_have_attribute("open", "")
         ok("signing a pasted public key returns no private key; Escape closes the dialog")
+
+        # --- "Set up your SSH client": the commands must work when pasted
+        await page.click("#connect-help summary")
+        setup = await page.inner_text("#connect-setup")
+        await page.click('button[data-copy="#connect-setup"]')
+        assert (await page.evaluate("navigator.clipboard.readText()")).strip() == setup.strip(), "the copy button copies something else"
+        home = tempfile.mkdtemp()
+        for shell in ("sh", "bash", "zsh"):
+            if shutil.which(shell) is None:
+                continue
+            for _ in range(2):   # twice: running it again must be harmless
+                subprocess.run([shell], input=setup + "\n", text=True, check=True,
+                               env={"HOME": home, "PATH": os.environ["PATH"]}, capture_output=True)
+        known = open(f"{home}/.ssh/known_hosts_podforge").read()
+        config = open(f"{home}/.ssh/config").read()
+        meta = await page.evaluate("fetch('/api/v1/meta').then(r => r.json())")
+        assert known == meta["ssh"]["knownHosts"] + "\n", known
+        assert config.count("Host *.ssh.podforge.localhost\n") == 1 and "UserKnownHostsFile ~/.ssh/known_hosts_podforge" in config, config
+        await page.click("#connect-help summary")
+        ok("the SSH client setup commands run as pasted (sh, bash, zsh where installed) and are safe to repeat")
         prow = page.locator("#certificates-body > tr", has=page.locator("th", has_text="pasted"))
         await expect(prow.locator(".status")).to_have_text("Expires soon")
         await prow.locator('button:has-text("Assign")').click()

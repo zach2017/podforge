@@ -38,7 +38,7 @@ for bin in docker go curl ssh ssh-keygen openssl python3; do
   command -v "${bin}" >/dev/null || { echo "missing: ${bin}" >&2; exit 2; }
 done
 for image in "${CONTROL_IMAGE}" "${SIGNER_IMAGE}" "${DEVBOX_IMAGE}"; do
-  docker image inspect "${image}" >/dev/null 2>&1 || { echo "image ${image} not found; build it first (scripts/40-images.sh or docker build)" >&2; exit 2; }
+  docker image inspect "${image}" >/dev/null 2>&1 || { echo "image ${image} not found; build it first (deploy/30-images.sh or docker build)" >&2; exit 2; }
 done
 
 T="$(mktemp -d)"
@@ -251,6 +251,7 @@ docker run -d --name "${P}-devbox" "${HARDENED[@]}" --user 1000:1000 --group-add
   -e PODFORGE_WORKSPACE="${WS}" -e PODFORGE_POD="${POD}" -e PODFORGE_USER=dev -e PODFORGE_BASE_DOMAIN="${DOMAIN}" \
   -e PODFORGE_SSH_PORT=2222 -e PODFORGE_HTTP_PORT=8080 -e PODFORGE_WELCOME=true \
   -p "127.0.0.1:${SSHD_PORT}:2222" -p "127.0.0.1:${WEB_PORT}:8080" \
+  --add-host kubernetes.default.svc:10.96.0.1 \
   "${DEVBOX_IMAGE}" >/dev/null
 wait_for "sshd in the dev pod" docker exec "${P}-devbox" /usr/local/bin/podforge-healthcheck
 ok "dev pod starts as uid 1000 on a read-only root filesystem; the health check passes"
@@ -297,6 +298,59 @@ got="$(PODFORGE_STATE_DIR="${T}/state" SSH_PORT="${GW_PORT}" BASE_DOMAIN="${DOMA
 [ -n "${got}" ] || fail "scripts/pf-ssh returned nothing"
 ok "scripts/pf-ssh connects through the gateway (remote hostname: ${got})"
 
+# The same from a checkout and with a key whose paths contain spaces, both
+# directly and through the ~/.ssh/config block pf-ssh prints.
+mkdir -p "${T}/my state" "${T}/my keys"
+cp -R "${T}/state/ssh" "${T}/state/tls" "${T}/my state/"
+cp "${T}/client/id" "${T}/client/id-cert.pub" "${T}/my keys/"
+[ "$(PODFORGE_STATE_DIR="${T}/my state" SSH_PORT="${GW_PORT}" BASE_DOMAIN="${DOMAIN}" \
+  bash "${ROOT}/scripts/pf-ssh" -i "${T}/my keys/id" "${POD}" -- -F /dev/null -o BatchMode=yes -o IdentityAgent=none hostname)" = "${got}" ] \
+  || fail "scripts/pf-ssh could not connect with spaces in the paths of its state directory and of the key"
+PODFORGE_STATE_DIR="${T}/my state" SSH_PORT="${GW_PORT}" BASE_DOMAIN="${DOMAIN}" \
+  bash "${ROOT}/scripts/pf-ssh" -i "${T}/my keys/id" --print-config > "${T}/printed-config"
+[ "$(ssh -F "${T}/printed-config" -o BatchMode=yes -o IdentityAgent=none -o GlobalKnownHostsFile=/dev/null \
+  "${POD}.ssh.${DOMAIN}" hostname)" = "${got}" ] || fail "the ~/.ssh/config block printed by pf-ssh --print-config does not work"
+ok "pf-ssh, and plain ssh with the block from pf-ssh --print-config, work with spaces in the paths"
+
+# Plain ssh after the client setup the dashboard shows ("Set up your SSH
+# client"), run exactly as a user would paste it. ssh takes ~ from the
+# password database rather than from HOME, so the test points the written
+# configuration at its own directory before using it.
+mkdir -p "${T}/home"
+api GET /api/v1/meta | python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["ssh"]["clientSetup"])' > "${T}/client-setup.sh"
+HOME="${T}/home" sh "${T}/client-setup.sh" || fail "the client setup commands failed"
+HOME="${T}/home" sh "${T}/client-setup.sh" || fail "the client setup commands failed when run again"
+[ "$(grep -c "^Host " "${T}/home/.ssh/config")" = "1" ] || fail "running the client setup twice duplicated the Host block"
+cp "${T}/client/id" "${T}/home/.ssh/id_ed25519"
+cp "${T}/client/id-cert.pub" "${T}/home/.ssh/id_ed25519-cert.pub"
+sed "s#~/#${T}/home/#g" "${T}/home/.ssh/config" > "${T}/home/config"
+# shellcheck disable=SC2016
+got="$(ssh -F "${T}/home/config" -o BatchMode=yes -o IdentityAgent=none -o GlobalKnownHostsFile=/dev/null \
+  "${POD}.ssh.${DOMAIN}" 'echo "$PODFORGE_POD:$(id -un)"')" || fail "plain ssh did not connect after the client setup"
+[ "${got}" = "${POD}:dev" ] || fail "plain ssh after the client setup: unexpected identity ${got}"
+ok "plain \"ssh ${POD}.ssh.${DOMAIN}\" works after the dashboard's client setup commands"
+# Without the known_hosts file the same configuration must refuse the host.
+mv "${T}/home/.ssh/known_hosts_podforge" "${T}/home/.ssh/known_hosts_podforge.away"
+if ssh -F "${T}/home/config" -o BatchMode=yes -o IdentityAgent=none -o GlobalKnownHostsFile=/dev/null "${POD}.ssh.${DOMAIN}" true >/dev/null 2>&1; then
+  fail "ssh accepted a host it has no certificate authority for"
+fi
+mv "${T}/home/.ssh/known_hosts_podforge.away" "${T}/home/.ssh/known_hosts_podforge"
+ok "without the host CA line the client refuses the pod instead of trusting it on first use"
+
+# Port forwarding over SSH: a service that listens on the pod's loopback only.
+TUNNEL_PORT=13000
+pod_ssh "${POD}.ssh.${DOMAIN}" 'mkdir -p /tmp/www && echo loopback-only-service > /tmp/www/index.html && (nohup python3 -m http.server 3000 --bind 127.0.0.1 --directory /tmp/www >/dev/null 2>&1 &); sleep 1' \
+  || fail "could not start a test server in the pod"
+PODFORGE_STATE_DIR="${T}/state" SSH_PORT="${GW_PORT}" BASE_DOMAIN="${DOMAIN}" \
+  bash "${ROOT}/scripts/pf-ssh" -i "${T}/client/id" "${POD}" -- -F /dev/null -o BatchMode=yes -o IdentityAgent=none \
+  -o ExitOnForwardFailure=yes -N -L "${TUNNEL_PORT}:localhost:3000" > "${T}/tunnel.log" 2>&1 &
+tunnel_pid=$!
+PIDS+=("${tunnel_pid}")
+wait_for "the SSH tunnel" curl -fsS "http://127.0.0.1:${TUNNEL_PORT}/"
+[ "$(curl -fsS "http://127.0.0.1:${TUNNEL_PORT}/")" = "loopback-only-service" ] || fail "the SSH tunnel did not reach the service in the pod"
+kill "${tunnel_pid}" 2>/dev/null || true
+ok "scripts/pf-ssh POD -- -N -L forwards a local port to a service inside the pod"
+
 if pod_ssh "other-0.ssh.${DOMAIN}" true >/dev/null 2>&1; then fail "a host name without a route connected"; fi
 ok "a host name the gateway has no route for is refused"
 
@@ -310,22 +364,21 @@ ok "after revoking in the dashboard, the pod refuses the certificate (no restart
 
 # ---------------------------------------------------------------------------
 echo "scripts/smoke-test.sh, unchanged, against this stack"
-# What the script reads from a cluster, answered from this test's files.
-cat > "${T}/bin/kind" <<'SH'
-#!/usr/bin/env bash
-if [ "$1 ${2:-}" = "get clusters" ]; then echo e2e; else echo "kind stand-in: unexpected call: $*" >&2; exit 1; fi
-SH
+# What the script asks a cluster, answered from this test's files.
 cat > "${T}/bin/kubectl" <<SH
 #!/usr/bin/env bash
 # Every call must name the cluster's context explicitly.
 [ "\$1 \${2:-}" = "--context kind-e2e" ] || { echo "kubectl stand-in: expected --context kind-e2e, got: \$*" >&2; exit 1; }
 case "\$*" in
+  *" version "*) echo "Server Version: v1.33.0 (stand-in)" ;;
   *"get secret podforge-auth "*"{.data.admin-token}"*) base64 < "${T}/auth/admin-token" | tr -d '\n' ;;
   *"get configmap podforge-ssh-ca-public "*"{.data.host_ca_pub}"*) cat "${T}/client/host_ca.pub" ;;
+  *"-n podforge-system get networkpolicy podforge") echo "networkpolicy/podforge" ;;
+  *"-n podforge-system get endpointslices -l kubernetes.io/service-name=podforge "*) cat "${T}/control-endpoint" ;;
   *) echo "kubectl stand-in: unexpected call: \$*" >&2; exit 1 ;;
 esac
 SH
-chmod +x "${T}/bin/kind" "${T}/bin/kubectl"
+chmod +x "${T}/bin/kubectl"
 mkdir -p "${T}/state-smoke/tls"
 cp "${T}/tls/tls.crt" "${T}/state-smoke/tls/ca.crt"
 
@@ -348,13 +401,43 @@ kubelet() {
 kubelet &
 PIDS+=("$!")
 
-if ! PATH="${T}/bin:${PATH}" PODFORGE_STATE_DIR="${T}/state-smoke" CLUSTER_NAME=e2e BASE_DOMAIN="${DOMAIN}" \
-     HTTPS_PORT="${HTTPS_GW_PORT}" SSH_PORT="${GW_PORT}" bash "${ROOT}/scripts/smoke-test.sh" > "${T}/smoke.log" 2>&1; then
+smoke() {
+  PATH="${T}/bin:${PATH}" PODFORGE_STATE_DIR="${T}/state-smoke" CLUSTER_NAME=e2e BASE_DOMAIN="${DOMAIN}" \
+    HTTPS_PORT="${HTTPS_GW_PORT}" SSH_PORT="${GW_PORT}" bash "${ROOT}/scripts/smoke-test.sh" > "${T}/smoke.log" 2>&1
+}
+
+# Plain Docker has no NetworkPolicies, which makes it the place to see that
+# the smoke test notices. The "control pod" is first an address the dev pod
+# can connect to (a listener on the bridge it is attached to) and then one
+# that refuses the connection, as an enforced policy would.
+bridge_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "${P}-devbox")"
+[ -n "${bridge_ip}" ] || fail "could not find the address of the dev pod's bridge"
+OPEN_PORT=18088
+python3 -m http.server "${OPEN_PORT}" --bind "${bridge_ip}" --directory "${T}/tls" >/dev/null 2>&1 &
+PIDS+=("$!")
+wait_for "the reachable stand-in for the control pod" curl -fsS -o /dev/null "http://${bridge_ip}:${OPEN_PORT}/"
+
+printf '%s %s' "${bridge_ip}" "${OPEN_PORT}" > "${T}/control-endpoint"
+if smoke; then
+  sed 's/^/    /' "${T}/smoke.log" >&2
+  fail "scripts/smoke-test.sh passed although the dev pod can reach the control pod"
+fi
+if [ "$(grep -c '^    FAIL ' "${T}/smoke.log")" != "1" ] || ! grep '^    FAIL .*does not enforce NetworkPolicies' "${T}/smoke.log" >/dev/null \
+   || ! grep 'ok    deleted workspace' "${T}/smoke.log" >/dev/null; then
+  sed 's/^/    /' "${T}/smoke.log" >&2
+  fail "scripts/smoke-test.sh should have run to the end with exactly one finding: missing network isolation"
+fi
+ok "scripts/smoke-test.sh reports a cluster that does not enforce NetworkPolicies (the dev pod reached the control pod's address) and fails"
+
+# Nothing listens on this port of the bridge: the connection is refused.
+printf '%s %s' "${bridge_ip}" 9 > "${T}/control-endpoint"
+if ! smoke; then
   sed 's/^/    /' "${T}/smoke.log" >&2
   fail "scripts/smoke-test.sh failed against this stack"
 fi
 sed 's/^/      /' "${T}/smoke.log"
 checks="$(grep -c '^    ok ' "${T}/smoke.log" || true)"
+if grep -e '^    FAIL ' -e '^    -- ' "${T}/smoke.log" >/dev/null; then fail "scripts/smoke-test.sh skipped or failed a check"; fi
 grep '@cert-authority' "${T}/state-smoke/ssh/known_hosts" >/dev/null || fail "pf-ssh did not build known_hosts from the published host CA key"
 ok "scripts/smoke-test.sh passes (${checks} checks of its own), with known_hosts built from the published host CA key"
 

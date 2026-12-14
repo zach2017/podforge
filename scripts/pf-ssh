@@ -15,7 +15,7 @@
 #       -> the pod's sshd
 # TLS only gets the connection to the right pod. The pod is authenticated by
 # its SSH host certificate (signed by the podforge host CA, checked through
-# the @cert-authority line in .podforge/ssh/known_hosts), and you are
+# the @cert-authority line this script keeps in .podforge/), and you are
 # authenticated by your SSH certificate.
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -45,16 +45,21 @@ mkdir -p "${STATE_DIR}/ssh"
 known_hosts="${STATE_DIR}/ssh/known_hosts"
 gateway_ca="${STATE_DIR}/tls/ca.crt"
 host_pattern="*.ssh.${BASE_DOMAIN}"
+# File names reach ssh inside option values, where they are quoted (they may
+# contain spaces); a quote character of their own cannot be carried.
+case "${STATE_DIR}${key}" in
+  *\"*|*\'*) die "the path of this checkout or of the key contains a quote character, which ssh options cannot carry: ${STATE_DIR} ${key}" ;;
+esac
 
-# The host CA's public key, from the ConfigMap scripts/30-secrets.sh publishes
-# (cached; scripts/down.sh and a new CA remove the cache, and a line written
-# for another BASE_DOMAIN is replaced).
+# The host CA's public key, from the ConfigMap deploy/20-secrets.sh publishes
+# (cached; a new CA and deleting the kind cluster remove the cache, and a
+# line written for another BASE_DOMAIN is replaced).
 if [ ! -s "${known_hosts}" ] || ! grep -F "@cert-authority ${host_pattern} " "${known_hosts}" >/dev/null; then
   require_cluster
   tmp="$(mktemp)"
   trap 'rm -f "${tmp}"' EXIT
   k -n "${SYSTEM_NAMESPACE}" get configmap "${SSH_CA_PUBLIC}" -o 'jsonpath={.data.host_ca_pub}' > "${tmp}" \
-    || die "could not read configmap ${SYSTEM_NAMESPACE}/${SSH_CA_PUBLIC}; if it is missing, run scripts/30-secrets.sh (or make secrets)"
+    || die "could not read configmap ${SYSTEM_NAMESPACE}/${SSH_CA_PUBLIC}; if it is missing, run deploy/20-secrets.sh (make secrets)"
   ssh-keygen -l -f "${tmp}" >/dev/null 2>&1 \
     || die "configmap ${SYSTEM_NAMESPACE}/${SSH_CA_PUBLIC} does not hold a public key under host_ca_pub"
   # Key type and key only; the comment is of no use in known_hosts. (read
@@ -67,9 +72,11 @@ if [ ! -s "${known_hosts}" ] || ! grep -F "@cert-authority ${host_pattern} " "${
   trap - EXIT
 fi
 
-# TLS to the gateway; verify its certificate when the local CA is available.
-proxy="openssl s_client -quiet -connect 127.0.0.1:${SSH_PORT} -servername %h"
-if [ -s "${gateway_ca}" ]; then
+# TLS to the gateway. Its certificate is verified when this checkout
+# generated it (GATEWAY_TLS=generate); either way the pod itself is
+# authenticated inside the tunnel, by its SSH host certificate.
+proxy="openssl s_client -quiet -connect ${EXTERNAL_HOST}:${SSH_PORT} -servername %h"
+if [ "${GATEWAY_TLS}" = "generate" ] && [ -s "${gateway_ca}" ]; then
   proxy="${proxy} -verify_return_error -CAfile '${gateway_ca}'"
 fi
 # openssl prints the certificate chain on stderr for every connection; hide
@@ -79,13 +86,17 @@ if [ -z "${PF_SSH_DEBUG:-}" ]; then
 fi
 
 if "${print_config}"; then
+  identity="${key:-~/.ssh/id_ed25519}"
+  case "${identity}" in
+    *" "*) identity="\"${identity}\"" ;;
+  esac
   cat <<CFG
 # podforge dev pods: ssh <pod>.ssh.${BASE_DOMAIN}
 Host ${host_pattern}
   User ${SSH_USER}
-  IdentityFile ${key:-~/.ssh/id_ed25519}
+  IdentityFile ${identity}
   IdentitiesOnly yes
-  UserKnownHostsFile ${known_hosts}
+  UserKnownHostsFile "${known_hosts}"
   StrictHostKeyChecking yes
   ProxyCommand ${proxy}
 CFG
@@ -108,17 +119,21 @@ fi
 if [ -z "${key}" ] || [ ! -f "${key}" ]; then
   die "no SSH key found; pass one with -i or create one: ssh-keygen -t ed25519"
 fi
+case "${key}" in
+  *\"*) die "the path of the key contains a quote character, which ssh options cannot carry: ${key}" ;;
+esac
 if [ ! -f "${key}-cert.pub" ]; then
   die "no certificate next to ${key}. Issue one in the dashboard ($(dashboard_url), SSH certificates) for $(basename "${key}").pub and save it as ${key}-cert.pub"
 fi
 
+# The quotes inside the two file options keep a path with spaces in one piece.
 exec ssh \
   -o "ProxyCommand=${proxy}" \
-  -o "UserKnownHostsFile=${known_hosts}" \
+  -o "UserKnownHostsFile=\"${known_hosts}\"" \
   -o "GlobalKnownHostsFile=/dev/null" \
   -o "StrictHostKeyChecking=yes" \
   -o "IdentitiesOnly=yes" \
-  -o "CertificateFile=${key}-cert.pub" \
+  -o "CertificateFile=\"${key}-cert.pub\"" \
   -i "${key}" \
   -l "${SSH_USER}" \
   ${ssh_opts[@]+"${ssh_opts[@]}"} \
