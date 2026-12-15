@@ -26,6 +26,14 @@ make smoke     # end-to-end check through the gateway
 
 On kind, open <https://podforge.localhost:8443> afterwards.
 
+> **A second way to build and install is in [`platform/`](platform/README.md):**
+> images built with Podman on a Red Hat Enterprise Linux 9 compatible base,
+> installation with Helm alone (no `kubectl`, `openssl` or `ssh-keygen` on
+> your machine: keys and certificates are made inside the cluster), one
+> script and one Helm release per service, and the same as Terraform. It was
+> added next to what this page describes, which is unchanged. A cluster is
+> installed one way or the other, not both.
+
 ![The podforge dashboard: a table of workspaces with their pods, status and actions](docs/dashboard.png)
 
 *The dashboard, here with the sample data of `make dev`.*
@@ -591,6 +599,8 @@ make e2e-ui          # clicks through the whole dashboard in a headless browser
 make lint            # shellcheck, go vet, helm lint
 make validate        # chart + run-time objects against Kubernetes and Istio schemas,
                      # RBAC coverage and Pod Security (see hack/validate.py)
+make validate-platform  # the same for the charts in platform/services, including the
+                     # Roles of their two bootstrap jobs
 ```
 
 `make dev` needs Go, Node and `ssh-keygen`. The simulated cluster
@@ -705,4 +715,14 @@ web/                  dashboard: HTML, Tailwind CSS, vanilla JavaScript
 hack/                 tests and validation that need no cluster
 docs/                 the screenshot above
 config.env.example    every setting of the scripts, explained
+platform/             the second way to build and install (its own README):
+  images/             Containerfiles for RHEL 9 compatible bases, built with Podman
+  cluster/kind/       create and delete the kind cluster
+  services/           six services, each a folder with one Helm-only install script
+  charts/namespace/   chart for one labelled namespace
+  terraform/          the same Helm releases as Terraform resources
 ```
+
+Shared by both ways: `src/cmd/bootstrap` (the program that makes keys and
+the gateway certificate inside the cluster, used by `platform/`), `scripts/`
+and `config.env`.

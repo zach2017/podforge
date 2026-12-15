@@ -1,0 +1,24 @@
+# kind cluster for podforge. platform/cluster/kind/create.sh fills in the
+# __PLACEHOLDERS__ from config.env and passes the result to
+# `kind create cluster`.
+#
+# The two port mappings are how your machine reaches the Istio ingress
+# gateway: the gateway Service uses fixed NodePorts
+# (platform/services/30-istio-ingress), and kind publishes those on
+# localhost only (never on your LAN).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: __CLUSTER_NAME__
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # HTTPS: dashboard and https://<pod>.<domain>
+      - containerPort: __NODEPORT_HTTPS__
+        hostPort: __HTTPS_PORT__
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      # SSH (TLS-wrapped, routed by host name): <pod>.ssh.<domain>
+      - containerPort: __NODEPORT_SSH__
+        hostPort: __SSH_PORT__
+        listenAddress: "127.0.0.1"
+        protocol: TCP

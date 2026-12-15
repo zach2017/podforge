@@ -1,0 +1,11 @@
+apiVersion: v2
+name: podforge-gateway-tls
+description: The TLS certificate of the podforge ingress gateway, issued inside the cluster by a one-shot job - no openssl and no kubectl on the machine that installs it
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - podforge
+  - tls
+  - istio

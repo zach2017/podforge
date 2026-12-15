@@ -1,0 +1,10 @@
+apiVersion: v2
+name: podforge-workspaces
+description: The namespace side of podforge workspaces - what the control pod may do in the namespace of the dev pods, and the limits every dev pod lives under
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - podforge
+  - workspaces

@@ -1,0 +1,16 @@
+# The namespace to create. Required.
+name: ""
+
+# Pod Security Standard the namespace enforces: restricted, baseline,
+# privileged, or empty for no Pod Security labels at all. With "restricted"
+# the API server refuses any pod that does not run unprivileged.
+podSecurity: ""
+
+# More labels for the namespace.
+labels: {}
+
+# true: uninstalling this release leaves the namespace, and everything in it
+# (Secrets, volumes, running pods), in place; installing the release again
+# picks the namespace up where it was.
+# false: uninstalling this release deletes the namespace with all it holds.
+keep: true

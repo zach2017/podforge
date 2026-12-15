@@ -1,0 +1,97 @@
+# podforge control and signer images on a Red Hat Enterprise Linux 9
+# compatible base, built with Podman (platform/images/build.sh).
+#
+# One file, one context (the repository root), two images:
+#
+#   --target control   dashboard + provisioner. Two static Go binaries and
+#                      the dashboard's files on ubi-micro: no package
+#                      manager, nothing to patch but the binaries themselves.
+#   --target signer    the SSH certificate authority sidecar, and the one-shot
+#                      "bootstrap" command that creates the keys inside the
+#                      cluster. Both call OpenSSH's ssh-keygen, so this one
+#                      is ubi-minimal plus the openssh package.
+#
+# The four base images are arguments. The defaults are Red Hat's Universal
+# Base Images 9, which anyone may pull and redistribute without a
+# subscription. Any RHEL 9 compatible image works for the two run-time
+# bases, for example AlmaLinux's or Rocky Linux's (see config.env.example,
+# EL9_*). For production, pin every base by digest (image@sha256:...).
+
+ARG GO_IMAGE=registry.access.redhat.com/ubi9/go-toolset:latest
+ARG NODE_IMAGE=registry.access.redhat.com/ubi9/nodejs-22:latest
+ARG CONTROL_BASE_IMAGE=registry.access.redhat.com/ubi9/ubi-micro:latest
+ARG SIGNER_BASE_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal:latest
+
+# ---- dashboard: Tailwind CSS, fonts, static files ----------------------------
+# Runs on the machine's own architecture; the output is the same for every
+# target platform.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
+# The toolset images default to an unprivileged user whose home is not this
+# directory; nothing of this stage reaches the final images.
+USER 0
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/build.mjs ./
+COPY web/src ./src
+RUN npm run build
+
+# ---- Go binaries -------------------------------------------------------------
+# The module uses the standard library only: there is nothing to download.
+# It also runs on the machine's own architecture and cross-compiles.
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+USER 0
+WORKDIR /src
+COPY src/ ./
+ARG VERSION=dev
+# Set by the builder: the platform the image is being built for.
+ARG TARGETOS
+ARG TARGETARCH
+# CGO_ENABLED=0 gives static binaries that need nothing from the base image.
+# (Red Hat's Go toolset can instead link to the system's OpenSSL for
+# FIPS-validated cryptography; that needs CGO and a base with OpenSSL, and
+# is not what is built here.)
+ENV CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local
+RUN go vet ./... \
+ && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
+      -ldflags "-s -w -X podforge/internal/httpx.Version=${VERSION}" \
+      -o /out/ ./cmd/dashboard ./cmd/provisioner ./cmd/signer ./cmd/bootstrap
+
+# ---- control: dashboard + provisioner ----------------------------------------
+FROM ${CONTROL_BASE_IMAGE} AS control
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="podforge control" \
+      org.opencontainers.image.description="podforge dashboard and provisioner" \
+      org.opencontainers.image.version="${VERSION}"
+COPY --from=build /out/dashboard /out/provisioner /usr/local/bin/
+COPY --from=web /web/dist /usr/share/podforge/static
+# No name is needed for this uid: the binaries never look it up.
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/dashboard"]
+
+# ---- signer: SSH certificate authority, and the bootstrap command -------------
+FROM ${SIGNER_BASE_IMAGE} AS signer
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="podforge signer" \
+      org.opencontainers.image.description="podforge SSH certificate authority and bootstrap command" \
+      org.opencontainers.image.version="${VERSION}"
+# ssh-keygen is in the "openssh" package. The minimal images have microdnf,
+# the standard ones dnf.
+# ssh-keygen looks up the uid it runs as in /etc/passwd, so that user has to
+# exist; two lines do it without pulling in the user management tools.
+RUN set -eu; \
+    if command -v microdnf >/dev/null 2>&1; then \
+      microdnf install -y --setopt=install_weak_deps=0 --nodocs openssh; \
+      microdnf clean all; \
+    else \
+      dnf install -y --setopt=install_weak_deps=False --nodocs openssh; \
+      dnf clean all; \
+    fi; \
+    rm -rf /var/cache/dnf /var/cache/yum; \
+    command -v ssh-keygen >/dev/null; \
+    echo 'signer:x:65532:65532:podforge signer:/nonexistent:/sbin/nologin' >> /etc/passwd; \
+    echo 'signer:x:65532:' >> /etc/group
+COPY --from=build /out/signer /out/bootstrap /usr/local/bin/
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/signer"]

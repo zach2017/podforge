@@ -1,0 +1,58 @@
+# podforge-gateway-tls chart values.
+#
+# This chart installs no long-running workload. Before every install and
+# upgrade a job runs once in the release namespace (the namespace of the
+# ingress gateway pods, where Istio looks for the certificate) and makes sure
+# these exist:
+#
+#   Secret    <caSecretName>     a certificate authority (CA) of its own:
+#                                key and certificate. The CA can only sign
+#                                names under <domain> (X.509 name constraint).
+#   ConfigMap <caConfigMapName>  the CA's certificate without the key (ca.crt),
+#                                for people and programs that should trust it
+#   Secret    <secretName>       the gateway's certificate and key, signed by
+#                                the CA, for <domain>, *.<domain> and
+#                                *.ssh.<domain>
+#
+# What exists and is still good is kept, so the certificate does not change
+# on every upgrade. It is replaced once less than <renewBefore> of its
+# lifetime is left: run `helm upgrade` (the install script) again before then.
+#
+# For a certificate from a public CA do not install this chart at all:
+# create the Secret yourself or let cert-manager do it (platform/README.md,
+# "A certificate you bring").
+
+# DNS name of the dashboard. Must be the same as "domain" of the podforge
+# control chart.
+domain: podforge.localhost
+
+# The image with the "bootstrap" command: the podforge signer image.
+image:
+  repository: localhost/podforge-signer
+  tag: ""            # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# The Secret the Gateway's credentialName points to.
+secretName: podforge-gateway-tls
+caSecretName: podforge-gateway-ca
+caConfigMapName: podforge-gateway-ca
+
+# Lifetime of the certificate (397 days is the most that browsers accept)
+# and how long before its end it is replaced.
+validity: 9528h
+renewBefore: 720h
+
+job:
+  # How often a failed run is repeated, and how long all runs may take.
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+  nodeSelector: {}
+  tolerations: []
+
+logLevel: info
+nameOverride: ""
+fullnameOverride: ""

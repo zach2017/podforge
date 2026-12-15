@@ -1,0 +1,13 @@
+apiVersion: v2
+name: podforge-control
+description: The podforge control pod (dashboard, provisioner and SSH certificate authority) with its HTTPS route - one of the services in platform/services, for a cluster where the namespaces, Istio and the gateway certificate are separate Helm releases
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# Native sidecar containers (init containers with restartPolicy: Always) are
+# on by default from Kubernetes 1.29.
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - workspaces
+  - ssh
+  - istio

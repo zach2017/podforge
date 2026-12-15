@@ -1,0 +1,9 @@
+# Values for Istio's "base" chart (release istio-base, namespace istio-system).
+#
+# The chart's defaults are what podforge needs: the resource types (CRDs)
+# are installed as ordinary chart objects, so `helm upgrade` keeps them up
+# to date, and the "default" revision is validated by istiod.
+#
+# Put overrides in a file called values.local.yaml next to this one; the
+# install script passes it to helm after this file.
+{}

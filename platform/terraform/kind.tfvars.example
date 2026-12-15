@@ -1,0 +1,15 @@
+# Values for the local kind cluster that platform/cluster/kind/create.sh
+# makes. Copy to kind.tfvars, put in the image tag, then:
+#
+#   terraform apply -var-file=kind.tfvars
+#
+kube_context = "kind-podforge"
+
+# What platform/images/build.sh --kind printed (also in .podforge/el9-image-tag).
+image_tag = "REPLACE-WITH-TAG-el9"
+
+# kind maps 127.0.0.1:8443 and :2222 to the gateway's node ports.
+gateway_service_type = "NodePort"
+external_host        = "127.0.0.1"
+https_port           = 8443
+ssh_port             = 2222

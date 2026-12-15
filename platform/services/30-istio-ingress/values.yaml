@@ -1,0 +1,21 @@
+# Values for Istio's "gateway" chart, common to every cluster (release
+# istio-ingressgateway, namespace istio-ingress). The release name gives the
+# pods the label istio=ingressgateway, which is how podforge's Gateway
+# objects find them.
+#
+# How the gateway is published is in one of the two files next to this one,
+# chosen by GATEWAY_SERVICE_TYPE in config.env. The install script adds the
+# port list and, for a load balancer, who may connect.
+#
+# Put overrides in a file called values.local.yaml next to this one; the
+# install script passes it to helm last.
+autoscaling:
+  enabled: false
+replicaCount: 1
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi

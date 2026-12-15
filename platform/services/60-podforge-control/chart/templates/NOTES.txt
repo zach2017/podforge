@@ -1,0 +1,11 @@
+podforge is installed.
+
+Dashboard:    https://{{ .Values.domain }}{{ if ne (int .Values.external.httpsPort) 443 }}:{{ .Values.external.httpsPort }}{{ end }}
+Admin token:  kubectl -n {{ .Release.Namespace }} get secret {{ .Values.auth.existingSecret }} -o jsonpath='{.data.admin-token}' | base64 --decode; echo
+{{- if .Values.bootstrap.enabled }}
+              (created inside the cluster by the bootstrap job; Helm never sees it)
+{{- end }}
+
+Workspaces are created in the namespace "{{ .Values.workspaces.namespace }}".
+Each dev pod is published as https://<pod>.{{ .Values.domain }} and, for SSH,
+as <pod>.ssh.{{ .Values.domain }} on port {{ .Values.external.sshPort }} of the gateway.

@@ -15,17 +15,30 @@ Checks
   2. Istio Gateways and VirtualServices match the schemas in Istio's CRDs;
   3. every API call the provisioner made in the tests is allowed by the Role
      in the chart, and the Role grants nothing the tests never used;
-  4. every pod (control pod and dev pods) satisfies the "restricted" Pod
-     Security Standard.
+  4. every pod (control pod, bootstrap jobs and dev pods) satisfies the
+     "restricted" Pod Security Standard;
+  5. for the charts in platform/services: every API call the two bootstrap
+     jobs made in the tests, down to the name of the object, is allowed by
+     the Role their chart gives them, and that Role grants nothing more.
 
 Usage
 
     pip install kubernetes-validate jsonschema pyyaml
     mkdir -p /tmp/pf-dump
     (cd src && PODFORGE_DUMP_DIR=/tmp/pf-dump go test ./internal/provisioner/)
+    (cd src && PODFORGE_DUMP_DIR=/tmp/pf-dump go test ./internal/bootstrap/)
     helm template podforge charts/podforge -n podforge-system > /tmp/pf-rendered.yaml
     python3 hack/validate.py --manifests /tmp/pf-rendered.yaml --dump-dir /tmp/pf-dump \\
         --istio-crds path/to/istio/manifests/charts/base/files/crd-all.gen.yaml
+
+For the charts in platform/services, render the three into one file (each
+with its own release name and namespace) and validate that:
+
+    s=platform/services
+    { helm template podforge-gateway-tls $s/40-gateway-tls/chart -n istio-ingress
+      helm template podforge-workspaces $s/50-podforge-workspaces/chart -n podforge-workspaces
+      helm template podforge $s/60-podforge-control/chart -n podforge-system
+    } > /tmp/pf-rendered.yaml
 
 --istio-crds is optional; without it the Istio objects are only listed.
 """
@@ -191,6 +204,70 @@ def check_rbac(rendered, dump_dir):
 
 
 # --------------------------------------------------------------------------
+# 5. The bootstrap jobs' Roles (charts in platform/services)
+# --------------------------------------------------------------------------
+
+def check_bootstrap_rbac(rendered, dump_dir):
+    """A bootstrap job is a Job whose container runs /usr/local/bin/bootstrap;
+    its first argument is the command. Its Role is found the way the cluster
+    finds it: service account -> RoleBinding -> Role, all in its namespace."""
+    jobs = []
+    for obj in rendered:
+        if obj.get("kind") != "Job":
+            continue
+        container = obj["spec"]["template"]["spec"]["containers"][0]
+        if (container.get("command") or [""])[0].endswith("/bootstrap"):
+            jobs.append((obj, container))
+    if not jobs:
+        return
+    recorded = {}
+    for path in glob.glob(os.path.join(dump_dir, "*.bootstrap.json")):
+        dump = json.load(open(path))
+        for a in dump["accesses"]:
+            recorded.setdefault(dump["command"], set()).add((a["verb"], a["group"], a["resource"], a["name"]))
+    for job, container in jobs:
+        where = ident(job)
+        command = container["args"][0]
+        namespace = job["metadata"].get("namespace")
+        account = job["spec"]["template"]["spec"].get("serviceAccountName")
+        used = recorded.get(command)
+        if not used:
+            problem(where, f"no recorded API accesses for 'bootstrap {command}' in {dump_dir}; run the Go tests of internal/bootstrap with PODFORGE_DUMP_DIR set")
+            continue
+        role_names = [b["roleRef"]["name"] for b in rendered
+                      if b.get("kind") == "RoleBinding" and b["metadata"].get("namespace") == namespace
+                      and b["roleRef"]["kind"] == "Role"
+                      and any(s.get("kind") == "ServiceAccount" and s.get("name") == account
+                              and s.get("namespace", namespace) == namespace for s in b.get("subjects", []))]
+        roles = [r for r in rendered if r.get("kind") == "Role" and r["metadata"].get("namespace") == namespace
+                 and r["metadata"]["name"] in role_names]
+        if len(roles) != 1:
+            problem(where, f"expected exactly one Role bound to service account {namespace}/{account}, found {len(roles)}")
+            continue
+        if any(b.get("kind") == "ClusterRoleBinding" and any(s.get("name") == account and s.get("namespace") == namespace
+                                                           for s in b.get("subjects", [])) for b in rendered):
+            problem(where, f"service account {namespace}/{account} is bound cluster-wide")
+        # one entry per verb, resource and name; "" stands for "any name"
+        granted = {(verb, group, resource, name)
+                   for rule in roles[0].get("rules", []) for group in rule["apiGroups"]
+                   for resource in rule["resources"] for verb in rule["verbs"]
+                   for name in (rule.get("resourceNames") or [""])}
+        def allowed(access):
+            verb, group, resource, name = access
+            return (verb, group, resource, "") in granted or (name != "" and (verb, group, resource, name) in granted)
+        for access in sorted(used):
+            if not allowed(access):
+                verb, group, resource, name = access
+                problem("rbac", f"'bootstrap {command}' calls '{verb}' on {group or 'core'}/{resource} {name or '(no name)'} but its Role does not allow it")
+        for verb, group, resource, name in sorted(granted):
+            if not any(a[:3] == (verb, group, resource) and (name == "" or a[3] == name) for a in used):
+                problem("rbac", f"the Role of 'bootstrap {command}' allows '{verb}' on {group or 'core'}/{resource} {name or '(any name)'} but no test exercises it (least privilege)")
+            if name == "" and verb not in ("create",):
+                problem("rbac", f"the Role of 'bootstrap {command}' allows '{verb}' on every {resource} in the namespace; only 'create' cannot be limited to names")
+        notes.append(f"rbac: 'bootstrap {command}' made {len(used)} distinct API accesses, all covered by its Role, none unused")
+
+
+# --------------------------------------------------------------------------
 # 4. Pod Security Standard "restricted"
 # --------------------------------------------------------------------------
 
@@ -280,6 +357,7 @@ def main():
 
     if args.dump_dir:
         check_rbac(rendered, args.dump_dir)
+        check_bootstrap_rbac(rendered, args.dump_dir)
 
     print(f"Kubernetes schema version: {version}; Istio CRD schemas: {'yes' if istio else 'no'}")
     for (source, kind), n in sorted(counts.items()):

@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # `HTTPS_PORT=9443 make up` works for a one-off. PODFORGE_CONFIG names
 # another file, for a checkout that serves several clusters:
 # `export PODFORGE_CONFIG=config.aks.env`.
-_settings=" CLUSTER_NAME PODFORGE_CONTEXT BASE_DOMAIN EXTERNAL_HOST HTTPS_PORT SSH_PORT GATEWAY_SERVICE_TYPE GATEWAY_SOURCE_RANGES GATEWAY_NAMESPACE GATEWAY_TLS INSTALL_ISTIO ISTIO_VERSION ISTIO_CHARTS_REPO IMAGE_REGISTRY IMAGE_PLATFORMS KIND_NODE_IMAGE USE_MKCERT HELM_EXTRA_ARGS "
+_settings=" CLUSTER_NAME PODFORGE_CONTEXT BASE_DOMAIN EXTERNAL_HOST HTTPS_PORT SSH_PORT GATEWAY_SERVICE_TYPE GATEWAY_SOURCE_RANGES GATEWAY_NAMESPACE GATEWAY_TLS INSTALL_ISTIO ISTIO_VERSION ISTIO_CHARTS_REPO IMAGE_REGISTRY IMAGE_PLATFORMS KIND_NODE_IMAGE USE_MKCERT HELM_EXTRA_ARGS ADOPT_NAMESPACES EL9_GO_IMAGE EL9_NODE_IMAGE EL9_MICRO_IMAGE EL9_MINIMAL_IMAGE EL9_BASE_IMAGE "
 _config_file="${PODFORGE_CONFIG:-${ROOT}/config.env}"
 _config_error() { printf 'error: %s: %s\n' "${_config_file##*/}" "$*" >&2; exit 1; }
 if [ -n "${PODFORGE_CONFIG:-}" ] && [ ! -f "${_config_file}" ]; then
@@ -117,6 +117,15 @@ fi
 : "${KIND_NODE_IMAGE:=}"
 : "${USE_MKCERT:=auto}"
 : "${HELM_EXTRA_ARGS:=}"
+# Used by platform/ only: the base images of the Podman builds (Red Hat's
+# Universal Base Image 9 unless you name another RHEL 9 compatible one), and
+# whether its namespace releases may take over namespaces that exist already.
+: "${EL9_GO_IMAGE:=registry.access.redhat.com/ubi9/go-toolset:latest}"
+: "${EL9_NODE_IMAGE:=registry.access.redhat.com/ubi9/nodejs-22:latest}"
+: "${EL9_MICRO_IMAGE:=registry.access.redhat.com/ubi9/ubi-micro:latest}"
+: "${EL9_MINIMAL_IMAGE:=registry.access.redhat.com/ubi9/ubi-minimal:latest}"
+: "${EL9_BASE_IMAGE:=registry.access.redhat.com/ubi9/ubi:latest}"
+: "${ADOPT_NAMESPACES:=no}"
 
 # The settings end up in file names, a sed expression, an openssl config,
 # image references and URLs, so only plain names and numbers are accepted.
@@ -131,6 +140,7 @@ _re_repo='^(https?|oci)://[A-Za-z0-9._~:/@%+-]+$'
 _re_registry='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$'
 _re_platforms='^linux/[a-z0-9]+(/v[0-9]+)?(,linux/[a-z0-9]+(/v[0-9]+)?)*$'
 _re_cidrs='^[0-9A-Fa-f:.]+/[0-9]{1,3}(,[0-9A-Fa-f:.]+/[0-9]{1,3})*$'
+_re_image='^[a-z0-9]([A-Za-z0-9._:/@-]{0,250}[A-Za-z0-9])?$'
 if ! [[ "${CLUSTER_NAME}" =~ ${_re_name} ]]; then
   _setting_error "CLUSTER_NAME must consist of lower-case letters, digits and dashes (got '${CLUSTER_NAME}')"
 fi
@@ -188,13 +198,20 @@ _one_of GATEWAY_SERVICE_TYPE NodePort LoadBalancer
 _one_of GATEWAY_TLS generate existing
 _one_of INSTALL_ISTIO yes no
 _one_of USE_MKCERT auto no
+_one_of ADOPT_NAMESPACES no yes
+for _name in EL9_GO_IMAGE EL9_NODE_IMAGE EL9_MICRO_IMAGE EL9_MINIMAL_IMAGE EL9_BASE_IMAGE; do
+  if ! [[ "${!_name}" =~ ${_re_image} ]]; then
+    _setting_error "${_name} must be an image reference such as registry.access.redhat.com/ubi9/ubi:latest (got '${!_name}')"
+  fi
+done
+unset _name
 if [ "${GATEWAY_SERVICE_TYPE}" = "LoadBalancer" ]; then
   # Port 15021 of the gateway Service is Istio's health port.
   if [ "${HTTPS_PORT}" = "15021" ] || [ "${SSH_PORT}" = "15021" ]; then
     _setting_error "port 15021 is taken by the gateway's health check; choose another HTTPS_PORT / SSH_PORT"
   fi
 fi
-unset _port _external_host_given _re_name _re_context _re_domain _re_host _re_version _re_port _re_repo _re_registry _re_platforms _re_cidrs
+unset _port _external_host_given _re_name _re_context _re_domain _re_host _re_version _re_port _re_repo _re_registry _re_platforms _re_cidrs _re_image
 
 # Fixed names. They are referenced by the chart's defaults; change them
 # together with the chart values if you must. (Used by the scripts that
@@ -267,7 +284,8 @@ fi
 CHARTS_DIR="${STATE_ROOT}/charts"
 export ROOT STATE_ROOT STATE_DIR CHARTS_DIR CLUSTER_NAME PODFORGE_CONTEXT BASE_DOMAIN EXTERNAL_HOST HTTPS_PORT SSH_PORT \
   GATEWAY_SERVICE_TYPE GATEWAY_SOURCE_RANGES GATEWAY_NAMESPACE GATEWAY_TLS INSTALL_ISTIO ISTIO_VERSION ISTIO_CHARTS_REPO \
-  IMAGE_REGISTRY IMAGE_PLATFORMS KIND_NODE_IMAGE USE_MKCERT HELM_EXTRA_ARGS
+  IMAGE_REGISTRY IMAGE_PLATFORMS KIND_NODE_IMAGE USE_MKCERT HELM_EXTRA_ARGS \
+  ADOPT_NAMESPACES EL9_GO_IMAGE EL9_NODE_IMAGE EL9_MICRO_IMAGE EL9_MINIMAL_IMAGE EL9_BASE_IMAGE
 
 if [ -t 2 ]; then
   _bold=$'\033[1m'; _dim=$'\033[2m'; _red=$'\033[31m'; _yellow=$'\033[33m'; _reset=$'\033[0m'
@@ -373,6 +391,51 @@ ensure_namespace() {
       "pod-security.kubernetes.io/enforce=${level}" \
       "pod-security.kubernetes.io/audit=${level}" \
       "pod-security.kubernetes.io/warn=${level}" >/dev/null
+  fi
+}
+
+# The certificate of the certificate authority (CA) that signed the
+# gateway's certificate, for checking that the gateway is the right one.
+# Where it comes from depends on how the cluster was installed:
+#
+#   deploy/             made the CA on this machine: .podforge/tls/ca.crt
+#   platform/services/  made the CA inside the cluster, which publishes its
+#                       certificate (never its key) in a ConfigMap. A copy is
+#                       kept in .podforge/ssh/ with the other things read
+#                       from the cluster, which are removed when the cluster
+#                       is deleted.
+#
+# fetch_gateway_ca brings that copy up to date: refreshed if the cluster has
+# such a ConfigMap, removed if the cluster says it has none (a copy left
+# from another cluster would be the wrong CA). It says nothing and never
+# fails; a cluster that does not answer changes nothing. gateway_ca_file
+# prints the file to use, preferring the copy, and fails if there is neither.
+GATEWAY_CA_COPY="${STATE_DIR}/ssh/gateway-ca.crt"
+fetch_gateway_ca() {
+  local pem errors
+  command -v kubectl >/dev/null 2>&1 || return 0
+  errors="$(mktemp)"
+  if pem="$(k -n "${INGRESS_NAMESPACE}" get configmap podforge-gateway-ca \
+       --request-timeout=15s -o 'jsonpath={.data.ca\.crt}' 2>"${errors}")"; then
+    case "${pem}" in
+      *"-----BEGIN CERTIFICATE-----"*)
+        mkdir -p "${STATE_DIR}/ssh"
+        printf '%s\n' "${pem}" > "${GATEWAY_CA_COPY}"
+        ;;
+    esac
+  elif grep -F 'NotFound' "${errors}" >/dev/null; then
+    rm -f "${GATEWAY_CA_COPY}"
+  fi
+  rm -f "${errors}"
+  return 0
+}
+gateway_ca_file() {
+  if [ -s "${GATEWAY_CA_COPY}" ]; then
+    printf '%s' "${GATEWAY_CA_COPY}"
+  elif [ -s "${STATE_DIR}/tls/ca.crt" ]; then
+    printf '%s' "${STATE_DIR}/tls/ca.crt"
+  else
+    return 1
   fi
 }
 

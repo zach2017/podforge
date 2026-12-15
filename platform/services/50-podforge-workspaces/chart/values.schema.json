@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "podforge-workspaces values",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["control", "gateway", "workspaces", "namePrefix"],
+  "definitions": {
+    "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+    "unprivilegedPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+    "size": {"type": "string", "pattern": "^[1-9][0-9]{0,5}(Mi|Gi)$"}
+  },
+  "properties": {
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "serviceAccountName"],
+      "properties": {
+        "namespace": {"$ref": "#/definitions/dnsLabel"},
+        "serviceAccountName": {"$ref": "#/definitions/dnsLabel"}
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "namespace"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "namespace": {"$ref": "#/definitions/dnsLabel"}
+      }
+    },
+    "workspaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sshPort", "httpPort", "defaults", "limits"],
+      "properties": {
+        "sshPort": {"$ref": "#/definitions/unprivilegedPort"},
+        "httpPort": {"$ref": "#/definitions/unprivilegedPort"},
+        "defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu", "memory"],
+          "properties": {
+            "cpu": {"type": ["string", "integer"]},
+            "memory": {"$ref": "#/definitions/size"}
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxCPU", "maxMemory", "maxVolumeSize"],
+          "properties": {
+            "maxCPU": {"type": ["string", "integer"]},
+            "maxMemory": {"$ref": "#/definitions/size"},
+            "maxVolumeSize": {"$ref": "#/definitions/size"}
+          }
+        },
+        "resourceQuota": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "hard": {"type": "object"}
+          }
+        },
+        "limitRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"enabled": {"type": "boolean"}}
+        },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "restrictEgress": {"type": "boolean"},
+            "egressDenyCIDRs": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$"}
+            },
+            "extraEgress": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "to": {"type": "array", "items": {"type": "object"}},
+                  "ports": {"type": "array", "items": {"type": "object"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "namePrefix": {"$ref": "#/definitions/dnsLabel"},
+    "global": {"type": "object"}
+  }
+}

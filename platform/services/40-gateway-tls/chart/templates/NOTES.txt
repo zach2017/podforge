@@ -1,0 +1,9 @@
+The gateway certificate for {{ .Values.domain }}, *.{{ .Values.domain }} and *.ssh.{{ .Values.domain }}
+is in the Secret "{{ .Values.secretName }}" of namespace "{{ .Release.Namespace }}".
+
+It was signed by a certificate authority that exists only in this cluster
+(Secret "{{ .Values.caSecretName }}") and that browsers do not know. Its certificate,
+without the key, is published in the ConfigMap "{{ .Values.caConfigMapName }}" (key ca.crt).
+
+The certificate is replaced when less than {{ .Values.renewBefore }} of its lifetime is left
+and this release is upgraded: run the install script again before then.

@@ -1,0 +1,94 @@
+# podforge-workspaces chart values.
+#
+# Install this chart into the namespace the dev pods run in. It starts
+# nothing. It gives that namespace its rules:
+#
+#   Role + RoleBinding   what the control pod's provisioner may do here (and
+#                        nowhere else in the cluster)
+#   NetworkPolicy        who may connect to dev pods, and where they may
+#                        connect to
+#   ResourceQuota        the most that all workspaces together can use
+#   LimitRange           the most one container or volume can ask for, and
+#                        what a container gets that asks for nothing
+#
+# The workspaces themselves (pods, volumes, routes) are created later, at run
+# time, by the control pod; Helm does not know about them, and removing this
+# release does not remove them.
+
+# The control pod (the podforge control chart) that manages this namespace:
+# the namespace it is installed in and the name of its service account
+# (its release's full name, "podforge" unless overridden).
+control:
+  namespace: podforge-system
+  serviceAccountName: podforge
+
+gateway:
+  # true: the provisioner may create Istio routes for the dev pods here.
+  # Must be the same as gateway.enabled of the control chart.
+  enabled: true
+  # Namespace of the ingress gateway pods: the only place connections to dev
+  # pods may come from.
+  namespace: istio-ingress
+
+# The four keys marked "same as in the control chart" describe the dev pods,
+# which the control chart creates; both charts have to agree on them.
+workspaces:
+  # Container ports of the dev pod (same as in the control chart).
+  sshPort: 2222
+  httpPort: 8080
+  # What a container gets when it states no resources of its own (same as in
+  # the control chart).
+  defaults:
+    cpu: 500m
+    memory: 512Mi
+  # The most one container or volume may ask for (same as in the control
+  # chart).
+  limits:
+    maxCPU: "4"
+    maxMemory: 8Gi
+    maxVolumeSize: 50Gi
+  # Upper bound for everything users can create in the namespace.
+  resourceQuota:
+    enabled: true
+    hard:
+      pods: "40"
+      persistentvolumeclaims: "60"
+      requests.storage: 500Gi
+      limits.cpu: "32"
+      limits.memory: 64Gi
+  limitRange:
+    enabled: true
+  networkPolicy:
+    # Dev pods accept connections from the ingress gateway only.
+    enabled: true
+    # Also limit what dev pods can connect to: DNS and the internet. false
+    # leaves their outgoing connections unrestricted.
+    restrictEgress: true
+    # Address ranges dev pods may not connect to: private networks (these
+    # cover the cluster's pods, Services and nodes, and usually your LAN),
+    # link-local addresses (cloud metadata services) and carrier-grade NAT.
+    # Narrow or remove a range to reach, say, a Git server on your network.
+    egressDenyCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10
+    # More egress rules for dev pods, in NetworkPolicy syntax, for what the
+    # two rules above do not cover. DNS is allowed to the pods labelled
+    # k8s-app=kube-dns in kube-system; a cluster with a node-local DNS cache
+    # (it answers on a link-local address, which is denied above) or with
+    # another DNS setup needs its own rule:
+    #
+    #   extraEgress:
+    #     - to:
+    #         - ipBlock:
+    #             cidr: 169.254.20.10/32
+    #       ports:
+    #         - {port: 53, protocol: UDP}
+    #         - {port: 53, protocol: TCP}
+    extraEgress: []
+
+# First part of the object names: <namePrefix>-provisioner (Role and
+# RoleBinding) and <namePrefix>-workspaces (the three policies).
+namePrefix: podforge

@@ -1,0 +1,83 @@
+# The one-shot job. Helm starts it before an install or upgrade and waits
+# until it has finished; if it fails, the install fails and says so.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "gatewayTLS.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gatewayTLS.labels" . | nindent 4 }}
+  annotations:
+    {{- include "gatewayTLS.hook" "0" | nindent 4 }}
+    # Print the job's log when it fails. Helm versions that do not know this
+    # annotation ignore it.
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  backoffLimit: {{ .Values.job.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "gatewayTLS.labels" . | nindent 8 }}
+        # The job talks to the Kubernetes API only; it gets no Envoy sidecar
+        # (which would also keep the pod from ever finishing).
+        sidecar.istio.io/inject: "false"
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "gatewayTLS.fullname" . }}
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: {{ include "gatewayTLS.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/bootstrap"]
+          args:
+            - gateway-tls
+            - --domain={{ .Values.domain }}
+            - --secret={{ .Values.secretName }}
+            - --ca-secret={{ .Values.caSecretName }}
+            - --ca-configmap={{ .Values.caConfigMapName }}
+            - --validity={{ .Values.validity }}
+            - --renew-before={{ .Values.renewBefore }}
+            - --log-level={{ .Values.logLevel }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            {{- toYaml .Values.job.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Scratch space in memory: key material never touches a disk.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+      {{- with .Values.job.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.job.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

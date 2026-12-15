@@ -28,13 +28,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The gateway's certificate is checked against the local CA when this
-# checkout generated it, and against the system's trust store otherwise
-# (GATEWAY_TLS=existing).
-ca="${STATE_DIR}/tls/ca.crt"
+# The gateway's certificate is checked against the installation's own CA
+# when it generated the certificate, and against the system's trust store
+# otherwise (GATEWAY_TLS=existing).
 trust=()
 if [ "${GATEWAY_TLS}" = "generate" ]; then
-  [ -s "${ca}" ] || die "gateway CA not found at ${ca}; run deploy/20-secrets.sh (make secrets)"
+  fetch_gateway_ca
+  ca="$(gateway_ca_file)" \
+    || die "no certificate of the gateway's CA: it is neither on this machine (${STATE_DIR}/tls/ca.crt, made by deploy/20-secrets.sh) nor published in the cluster (ConfigMap ${INGRESS_NAMESPACE}/podforge-gateway-ca, made by platform/services/40-gateway-tls)"
   trust=(--cacert "${ca}")
 fi
 

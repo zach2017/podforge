@@ -4,7 +4,8 @@
 #
 #   --target control   dashboard + provisioner on a distroless base
 #                      (no shell, no package manager, runs as uid 65532)
-#   --target signer    the SSH certificate authority sidecar; needs OpenSSH's
+#   --target signer    the SSH certificate authority sidecar (and the
+#                      one-shot "bootstrap" command); needs OpenSSH's
 #                      ssh-keygen, so it is based on Ubuntu
 #
 # For production, pin every base image by digest (image@sha256:...).
@@ -42,7 +43,7 @@ ENV CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local
 RUN go vet ./... \
  && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags "-s -w -X podforge/internal/httpx.Version=${VERSION}" \
-      -o /out/ ./cmd/dashboard ./cmd/provisioner ./cmd/signer
+      -o /out/ ./cmd/dashboard ./cmd/provisioner ./cmd/signer ./cmd/bootstrap
 
 # ---- control: dashboard + provisioner ----------------------------------------
 FROM ${CONTROL_BASE_IMAGE} AS control
@@ -61,6 +62,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 65532 signer \
  && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin signer
-COPY --from=build /out/signer /usr/local/bin/signer
+# "bootstrap" creates the keys inside the cluster when podforge is installed
+# with Helm alone (platform/); it needs ssh-keygen too, so it lives here.
+COPY --from=build /out/signer /out/bootstrap /usr/local/bin/
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/signer"]

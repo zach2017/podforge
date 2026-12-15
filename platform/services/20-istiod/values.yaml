@@ -1,0 +1,23 @@
+# Values for Istio's "istiod" chart (release istiod, namespace istio-system),
+# sized for a laptop cluster. For a cluster that people depend on, raise the
+# replica count and turn the disruption budget back on, in a file called
+# values.local.yaml next to this one (the install script passes it to helm
+# after this file):
+#
+#   replicaCount: 2
+#   global:
+#     defaultPodDisruptionBudget:
+#       enabled: true
+autoscaleEnabled: false
+replicaCount: 1
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+meshConfig:
+  # Gateway access logs on stdout: `kubectl -n istio-ingress logs deploy/istio-ingressgateway`.
+  accessLogFile: /dev/stdout
+global:
+  # A PodDisruptionBudget on a single replica would only block node drains.
+  defaultPodDisruptionBudget:
+    enabled: false

@@ -1,0 +1,148 @@
+{{- if .Values.bootstrap.enabled }}
+# Bootstrap: a one-shot job that Helm runs before every install and upgrade
+# and waits for. It makes sure the control pod's two Secrets exist:
+#
+#   {{ .Values.ssh.caSecret }}   two SSH certificate authority keys (user_ca, host_ca)
+#   {{ .Values.auth.existingSecret }}     admin token and session key of the dashboard
+#
+# and that the ConfigMap {{ .Values.ssh.caPublicConfigMap }} holds the public halves
+# of the CA keys. It creates what is missing and never changes a Secret that
+# exists. The keys are made inside the cluster and never leave it; nobody
+# has to run ssh-keygen, openssl or kubectl on their own machine.
+#
+# Its permissions, in this namespace only and only while it runs: create
+# Secrets and ConfigMaps, read those two Secrets, read and update that one
+# ConfigMap. (The API cannot restrict "create" to a name.)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "podforge.bootstrapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "podforge.bootstrapLabels" . | nindent 4 }}
+  annotations:
+    {{- include "podforge.bootstrapHook" "-20" | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "podforge.bootstrapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "podforge.bootstrapLabels" . | nindent 4 }}
+  annotations:
+    {{- include "podforge.bootstrapHook" "-20" | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - {{ .Values.ssh.caSecret | quote }}
+      - {{ .Values.auth.existingSecret | quote }}
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames:
+      - {{ .Values.ssh.caPublicConfigMap | quote }}
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "podforge.bootstrapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "podforge.bootstrapLabels" . | nindent 4 }}
+  annotations:
+    {{- include "podforge.bootstrapHook" "-10" | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "podforge.bootstrapName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "podforge.bootstrapName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "podforge.bootstrapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "podforge.bootstrapLabels" . | nindent 4 }}
+  annotations:
+    {{- include "podforge.bootstrapHook" "0" | nindent 4 }}
+    # Print the job's log when it fails. Helm versions that do not know this
+    # annotation ignore it.
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  backoffLimit: {{ .Values.bootstrap.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.bootstrap.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "podforge.bootstrapLabels" . | nindent 8 }}
+        # The job talks to the Kubernetes API only; it gets no Envoy sidecar
+        # (which would also keep the pod from ever finishing).
+        sidecar.istio.io/inject: "false"
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "podforge.bootstrapName" . }}
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.images.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: {{ include "podforge.signerImage" . }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/usr/local/bin/bootstrap"]
+          args:
+            - secrets
+            - --ssh-ca-secret={{ .Values.ssh.caSecret }}
+            - --ssh-ca-configmap={{ .Values.ssh.caPublicConfigMap }}
+            - --auth-secret={{ .Values.auth.existingSecret }}
+            - --comment=({{ .Values.domain }})
+            - --log-level={{ .Values.logLevel }}
+          securityContext:
+            {{- include "podforge.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Scratch space in memory: key material never touches a disk.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

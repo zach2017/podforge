@@ -1,0 +1,39 @@
+{{- if .Values.workspaces.resourceQuota.enabled }}
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ .Values.namePrefix }}-workspaces
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "workspaces.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.workspaces.resourceQuota.hard | nindent 4 }}
+{{- end }}
+{{- if .Values.workspaces.limitRange.enabled }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ .Values.namePrefix }}-workspaces
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "workspaces.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      max:
+        cpu: {{ .Values.workspaces.limits.maxCPU | quote }}
+        memory: {{ .Values.workspaces.limits.maxMemory | quote }}
+      # Applied to any container that states no resources of its own, so the
+      # quota above can always be evaluated.
+      default:
+        cpu: {{ .Values.workspaces.defaults.cpu | quote }}
+        memory: {{ .Values.workspaces.defaults.memory | quote }}
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+    - type: PersistentVolumeClaim
+      max:
+        storage: {{ .Values.workspaces.limits.maxVolumeSize | quote }}
+{{- end }}

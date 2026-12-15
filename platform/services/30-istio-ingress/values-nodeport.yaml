@@ -1,0 +1,8 @@
+# GATEWAY_SERVICE_TYPE=NodePort: the gateway on fixed ports of every node.
+# This is what the local kind cluster uses; kind maps the two node ports to
+# 127.0.0.1 (platform/cluster/kind/cluster.yaml).
+#
+# The port list (service.ports, with the node port numbers 30443 and 32222)
+# is added by the install script.
+service:
+  type: NodePort

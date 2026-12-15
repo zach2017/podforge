@@ -1,0 +1,233 @@
+# The control pod: one web-facing container and two sidecars, each with only
+# the access it needs.
+#
+#   dashboard     serves the UI and proxies /api/ to the provisioner.
+#                 No Kubernetes token, no CA key.
+#   provisioner   sidecar: creates workspaces, volumes and routes. The only
+#                 container with the service account token. Localhost only.
+#   cert-signer   sidecar: the SSH certificate authority. The only container
+#                 with the CA keys. No network listener (Unix socket shared
+#                 with the provisioner) and no Kubernetes token.
+#
+# The sidecars are native sidecar containers (init containers with
+# restartPolicy: Always): they are started, and must be healthy, before the
+# dashboard starts, and they are stopped after it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "podforge.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "podforge.labels" . | nindent 4 }}
+spec:
+  # The provisioner is a single writer: one replica, and never two at once
+  # during an upgrade.
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "podforge.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "podforge.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # Roll the pod when the configuration changes.
+        checksum/config: {{ include "podforge.config" . | sha256sum }}
+        kubectl.kubernetes.io/default-container: dashboard
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "podforge.fullname" . }}
+      # Mounted by hand into the provisioner only (volume "kube-api-access").
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.images.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Lets the non-root containers read the Secret volumes and share the
+        # signer's socket.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: cert-signer
+          image: {{ include "podforge.signerImage" . }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          restartPolicy: Always
+          args:
+            - --socket=/run/podforge-signer/signer.sock
+            - --user-ca-key=/etc/podforge/ssh-ca/user_ca
+            - --host-ca-key=/etc/podforge/ssh-ca/host_ca
+            - --work-dir=/var/lib/podforge-signer
+            - --max-user-ttl={{ .Values.ssh.maxUserCertTTL }}
+            - --max-host-ttl={{ .Values.ssh.hostCertTTL }}
+            - --log-level={{ .Values.logLevel }}
+          securityContext:
+            {{- include "podforge.containerSecurityContext" . | nindent 12 }}
+          startupProbe:
+            exec:
+              command: ["/usr/local/bin/signer", "--healthcheck", "--socket=/run/podforge-signer/signer.sock"]
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["/usr/local/bin/signer", "--healthcheck", "--socket=/run/podforge-signer/signer.sock"]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.signer | nindent 12 }}
+          volumeMounts:
+            - name: ssh-ca
+              mountPath: /etc/podforge/ssh-ca
+              readOnly: true
+            - name: signer-socket
+              mountPath: /run/podforge-signer
+            - name: signer-work
+              mountPath: /var/lib/podforge-signer
+        - name: provisioner
+          image: {{ include "podforge.controlImage" . }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          restartPolicy: Always
+          command: ["/usr/local/bin/provisioner"]
+          args:
+            - --config=/etc/podforge/config/config.json
+            - --log-level={{ .Values.logLevel }}
+          securityContext:
+            {{- include "podforge.containerSecurityContext" . | nindent 12 }}
+          # The provisioner listens on 127.0.0.1 only, which the kubelet's
+          # HTTP probes cannot reach, so the binary probes itself.
+          startupProbe:
+            exec:
+              command: ["/usr/local/bin/provisioner", "--config=/etc/podforge/config/config.json", "--healthcheck"]
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["/usr/local/bin/provisioner", "--config=/etc/podforge/config/config.json", "--healthcheck", "--healthcheck-path=/healthz"]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.provisioner | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/podforge/config
+              readOnly: true
+            - name: auth
+              mountPath: /etc/podforge/auth
+              readOnly: true
+            - name: signer-socket
+              mountPath: /run/podforge-signer
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      containers:
+        - name: dashboard
+          image: {{ include "podforge.controlImage" . }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/usr/local/bin/dashboard"]
+          args:
+            - --listen=:8080
+            - --static-dir=/usr/share/podforge/static
+            - --api-url=http://127.0.0.1:8081
+            {{- if .Values.dashboard.hsts }}
+            - --hsts
+            {{- end }}
+            - --log-level={{ .Values.logLevel }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            {{- include "podforge.containerSecurityContext" . | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.dashboard | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "podforge.fullname" . }}-config
+        - name: auth
+          secret:
+            secretName: {{ .Values.auth.existingSecret }}
+            defaultMode: 0440
+        - name: ssh-ca
+          secret:
+            secretName: {{ .Values.ssh.caSecret }}
+            defaultMode: 0440
+            items:
+              - key: user_ca
+                path: user_ca
+              - key: host_ca
+                path: host_ca
+        # tmpfs: the socket and the signer's scratch files never touch a disk.
+        - name: signer-socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: signer-work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: kube-api-access
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

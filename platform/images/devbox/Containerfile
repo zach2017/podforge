@@ -1,0 +1,83 @@
+# podforge devbox on a Red Hat Enterprise Linux 9 compatible base, built with
+# Podman (platform/images/build.sh). The default image for dev pods.
+#
+# The build context is images/devbox: the entrypoint, the sshd configuration
+# and the helper scripts are the ones of the Ubuntu-based image next door.
+# Only the base and the way packages get installed differ.
+#
+# It runs as an unprivileged user on a read-only root filesystem. The only
+# way in is OpenSSH with a certificate from the podforge CA (see sshd_config).
+# Bake the tools you need into the image: there is no sudo and no dnf at run
+# time, by design. Add packages with
+#
+#   EXTRA_PACKAGES="gcc golang" platform/images/build.sh
+#
+# or start your own image FROM this one.
+#
+# The default base is Red Hat's Universal Base Image 9. Its repositories are
+# a subset of RHEL's; for the full set use a rebuild of RHEL such as
+# AlmaLinux or Rocky Linux (EL9_BASE_IMAGE in config.env).
+
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/ubi:latest
+FROM ${BASE_IMAGE}
+
+ARG VERSION=dev
+ARG DEV_USER=dev
+ARG DEV_UID=1000
+ARG DEV_GID=1000
+ARG EXTRA_PACKAGES=""
+
+LABEL org.opencontainers.image.title="podforge devbox" \
+      org.opencontainers.image.description="podforge dev pod: sshd with certificate login, git, python" \
+      org.opencontainers.image.version="${VERSION}"
+
+ENV LANG=C.UTF-8
+
+# Two groups of packages:
+#   - what a dev pod cannot work without; the build fails if one is missing;
+#   - comfort. Each is installed on its own, and one that this base's
+#     repositories do not have is reported and skipped.
+RUN set -eu; \
+    if command -v dnf >/dev/null 2>&1; then \
+      pm="dnf --setopt=install_weak_deps=False --nodocs"; \
+    else \
+      pm="microdnf --setopt=install_weak_deps=0 --nodocs"; \
+    fi; \
+    $pm install -y openssh-server openssh-clients shadow-utils hostname findutils tar gzip git-core python3 ${EXTRA_PACKAGES}; \
+    skipped=""; \
+    for package in bash-completion jq less make nano procps-ng python3-pip rsync tmux unzip vim-minimal which zip; do \
+      $pm install -y "$package" >/dev/null 2>&1 || skipped="$skipped $package"; \
+    done; \
+    if [ -n "$skipped" ]; then echo "not in this base image's repositories, skipped:$skipped"; fi; \
+    $pm clean all; \
+    rm -rf /var/cache/dnf /var/cache/yum; \
+    # Host keys baked into an image are shared by everyone who pulls it.
+    # Every workspace gets its own host key from the provisioner at run time.
+    rm -f /etc/ssh/ssh_host_*
+
+# The workspace user; the uid matches what the provisioner sets as runAsUser.
+#   - password '*': the account can never log in with a password, but it is
+#     not "locked" either (sshd refuses locked accounts).
+#   - group tty: an unprivileged sshd must be allowed to hand a terminal to
+#     the login session.
+RUN set -eux; \
+    groupadd --gid "${DEV_GID}" "${DEV_USER}"; \
+    useradd --uid "${DEV_UID}" --gid "${DEV_GID}" --groups tty --create-home --shell /bin/bash "${DEV_USER}"; \
+    usermod --password '*' "${DEV_USER}"; \
+    install -d -m 0755 /etc/podforge /etc/podforge/ssh-trust /etc/podforge/ssh-host /opt/podforge /run/podforge
+
+COPY --chmod=0644 sshd_config /etc/podforge/sshd_config
+COPY --chmod=0644 welcome.html /opt/podforge/welcome.html
+COPY --chmod=0644 profile.sh /etc/profile.d/podforge.sh
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/podforge-entrypoint
+COPY --chmod=0755 healthcheck.sh /usr/local/bin/podforge-healthcheck
+COPY --chmod=0755 podforge-welcome.sh /usr/local/bin/podforge-welcome
+
+USER ${DEV_UID}:${DEV_GID}
+WORKDIR /home/${DEV_USER}
+EXPOSE 2222 8080
+# No separate init process (the Ubuntu-based image uses tini, which RHEL's
+# repositories do not carry): the entrypoint replaces itself with sshd, and
+# sshd as process 1 handles the stop signal and collects the processes that
+# finished SSH sessions leave behind.
+ENTRYPOINT ["/usr/local/bin/podforge-entrypoint"]

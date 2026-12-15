@@ -1,0 +1,22 @@
+# Values for a cluster with a load balancer (AKS, EKS, GKE ...). Copy to
+# <name>.tfvars, adjust, then:
+#
+#   terraform apply -var-file=<name>.tfvars
+#
+kube_context = "my-cluster-context"
+
+# Where platform/images/build.sh --push put the images, and the tag it printed
+# (also in .podforge/clusters/<context>/el9-image-tag).
+image_registry = "quay.io/your-name"
+image_tag      = "REPLACE-WITH-TAG-el9"
+
+# A real DNS name; it, *.<name> and *.ssh.<name> have to point at the load
+# balancer once it exists (output gateway_address_command).
+base_domain = "pf.example.com"
+
+# Who may connect to the load balancer.
+gateway_source_ranges = ["203.0.113.0/24"]
+
+# For a certificate from a public CA: create the Secret podforge-gateway-tls
+# in the gateway namespace yourself (cert-manager can), and set
+# gateway_tls = "existing"

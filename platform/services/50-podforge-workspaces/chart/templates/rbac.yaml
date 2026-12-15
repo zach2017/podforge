@@ -1,0 +1,63 @@
+# The provisioner (a sidecar of the control pod) may act in this namespace
+# only. It has no access to the namespace it runs in (where the CA keys and
+# the login secret live) and no cluster-wide permissions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Values.namePrefix }}-provisioner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "workspaces.labels" . | nindent 4 }}
+rules:
+  # Workspace and certificate records, and the SSH trust files mounted into pods.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # SSH host keys of the workspaces. No list: a Secret must be asked for by name.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "create", "delete"]
+  # Pods are created by the StatefulSet controller; the provisioner reads
+  # them, deletes one to restart it, and annotates them to refresh a volume.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["list", "create", "patch"]
+  {{- if .Values.gateway.enabled }}
+  # One HTTP and one SSH route per pod; one SSH Gateway per workspace.
+  - apiGroups: ["networking.istio.io"]
+    resources: ["virtualservices"]
+    verbs: ["list", "create", "patch", "delete"]
+  - apiGroups: ["networking.istio.io"]
+    resources: ["gateways"]
+    verbs: ["create", "patch", "delete"]
+  {{- end }}
+---
+# Who gets the Role: the service account of the control pod, which lives in
+# another namespace. The binding may exist before that account does.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Values.namePrefix }}-provisioner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "workspaces.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Values.namePrefix }}-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.control.serviceAccountName }}
+    namespace: {{ .Values.control.namespace }}

@@ -47,6 +47,17 @@ type Access struct {
 	Resource string `json:"resource"`
 }
 
+// NamedAccess is an Access together with the name of the object it was for.
+// The name is empty for list and create, which RBAC cannot restrict to names.
+// Tests use it to compare what a program calls with a Role that names the
+// objects it may touch (resourceNames).
+type NamedAccess struct {
+	Verb     string `json:"verb"`
+	Group    string `json:"group"`
+	Resource string `json:"resource"`
+	Name     string `json:"name"`
+}
+
 // Server is the fake API server. The zero value is not usable; call New.
 type Server struct {
 	mu      sync.Mutex
@@ -55,6 +66,7 @@ type Server struct {
 	rv      int64
 	uid     int64
 	access  map[Access]bool
+	named   map[NamedAccess]bool
 
 	// Token, when set, is the only bearer token the server accepts.
 	Token string
@@ -73,6 +85,7 @@ func New() *Server {
 		objects:  map[string]map[string]any{},
 		applied:  map[string]map[string]map[string]any{},
 		access:   map[Access]bool{},
+		named:    map[NamedAccess]bool{},
 		Now:      time.Now,
 		Disabled: map[string]bool{},
 	}
@@ -205,7 +218,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case r.Method == http.MethodGet && req.name == "":
-		s.access[Access{"list", req.group, req.resource}] = true
+		s.record("list", req)
 		sel, err := parseSelector(r.URL.Query().Get("labelSelector"))
 		if err != nil {
 			writeStatus(w, http.StatusBadRequest, "BadRequest", err.Error())
@@ -224,7 +237,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case r.Method == http.MethodGet:
-		s.access[Access{"get", req.group, req.resource}] = true
+		s.record("get", req)
 		o, ok := s.objects[k]
 		if !ok {
 			s.notFound(w, req)
@@ -233,7 +246,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, deepCopy(o))
 
 	case r.Method == http.MethodPost && req.name == "":
-		s.access[Access{"create", req.group, req.resource}] = true
+		s.record("create", req)
 		name := nestedString(body, "metadata", "name")
 		k = key(req.group, req.resource, req.ns, name)
 		if _, exists := s.objects[k]; exists {
@@ -249,7 +262,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, deepCopy(obj))
 
 	case r.Method == http.MethodPut && req.name != "":
-		s.access[Access{"update", req.group, req.resource}] = true
+		s.record("update", req)
 		old, ok := s.objects[k]
 		if !ok {
 			s.notFound(w, req)
@@ -269,7 +282,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, deepCopy(obj))
 
 	case r.Method == http.MethodPatch && req.name != "":
-		s.access[Access{"patch", req.group, req.resource}] = true
+		s.record("patch", req)
 		old, exists := s.objects[k]
 		ct := strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0])
 		var merged map[string]any
@@ -290,7 +303,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if !exists {
 				// Applying a missing object needs the create permission too.
-				s.access[Access{"create", req.group, req.resource}] = true
+				s.record("create", req)
 				merged = deepCopy(body)
 			} else {
 				merged = deepCopy(old)
@@ -332,7 +345,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case r.Method == http.MethodDelete && req.name != "":
-		s.access[Access{"delete", req.group, req.resource}] = true
+		s.record("delete", req)
 		o, ok := s.objects[k]
 		if !ok {
 			s.notFound(w, req)
@@ -664,6 +677,31 @@ func (fs fieldSelector) matches(obj map[string]any) bool {
 
 // ---- helpers for tests and the local dev stack ------------------------------
 
+// record notes one authorisation-relevant request.
+func (s *Server) record(verb string, req request) {
+	s.access[Access{verb, req.group, req.resource}] = true
+	name := req.name
+	if verb == "list" || verb == "create" {
+		name = ""
+	}
+	s.named[NamedAccess{verb, req.group, req.resource, name}] = true
+}
+
+// NamedAccesses returns the distinct verb/group/resource/name combinations
+// seen so far.
+func (s *Server) NamedAccesses() []NamedAccess {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]NamedAccess, 0, len(s.named))
+	for a := range s.named {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Group+out[i].Resource+out[i].Verb+out[i].Name < out[j].Group+out[j].Resource+out[j].Verb+out[j].Name
+	})
+	return out
+}
+
 // Accesses returns the distinct verb/group/resource combinations seen so far.
 func (s *Server) Accesses() []Access {
 	s.mu.Lock()
@@ -722,6 +760,15 @@ func (s *Server) Put(resource, ns string, obj map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.putLocked(resource, ns, obj)
+}
+
+// Remove deletes an object directly, without going through the REST surface
+// (and so without being recorded as an API access): what a test uses to say
+// "somebody deleted this".
+func (s *Server) Remove(resource, ns, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.remove(key(resources[resource].Group, resource, ns, name))
 }
 
 func (s *Server) putLocked(resource, ns string, obj map[string]any) {

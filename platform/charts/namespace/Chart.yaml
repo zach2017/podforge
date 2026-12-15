@@ -1,0 +1,6 @@
+apiVersion: v2
+name: namespace
+description: One Kubernetes namespace with its labels, so that Helm alone can create and label the namespaces the podforge services are installed into
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

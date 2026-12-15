@@ -1,0 +1,9 @@
+The namespace "{{ .Release.Namespace }}" is ready for workspaces.
+
+It may be managed by the service account "{{ .Values.control.serviceAccountName }}" of namespace
+"{{ .Values.control.namespace }}" (the podforge control pod), and by nothing else.
+{{- if .Values.workspaces.networkPolicy.enabled }}
+Dev pods accept connections from namespace "{{ .Values.gateway.namespace }}" only
+{{- if .Values.workspaces.networkPolicy.restrictEgress }}, and can
+connect to DNS and to public addresses only{{ end }}.
+{{- end }}

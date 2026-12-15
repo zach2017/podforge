@@ -19,6 +19,10 @@
 #
 # Needs: docker, go, curl, ssh, ssh-keygen, openssl, python3.
 #   IMAGE_TAG=<tag> hack/e2e-containers.sh     (default: .podforge/image-tag)
+#
+# The dev pod image of platform/images (RHEL 9 based) has no init program:
+# sshd is its process 1. DEVBOX_ENTRYPOINT=/usr/local/bin/podforge-entrypoint
+# runs any devbox image that way.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -245,7 +249,12 @@ materialise
 chmod 777 "${T}/trust" "${T}/home"          # volume directories are world-accessible in a pod
 chmod 755 "${T}/hostkey"
 
+entrypoint=()
+if [ -n "${DEVBOX_ENTRYPOINT:-}" ]; then
+  entrypoint=(--entrypoint "${DEVBOX_ENTRYPOINT}")
+fi
 docker run -d --name "${P}-devbox" "${HARDENED[@]}" --user 1000:1000 --group-add 5 \
+  ${entrypoint[@]+"${entrypoint[@]}"} \
   --tmpfs /run:rw,mode=0777 --tmpfs /tmp:rw,mode=1777 \
   -v "${T}/home:/home/dev" -v "${T}/trust:/etc/podforge/ssh-trust:ro" -v "${T}/hostkey:/etc/podforge/ssh-host:ro" \
   -e PODFORGE_WORKSPACE="${WS}" -e PODFORGE_POD="${POD}" -e PODFORGE_USER=dev -e PODFORGE_BASE_DOMAIN="${DOMAIN}" \
@@ -287,6 +296,16 @@ pod_ssh "${POD}.ssh.${DOMAIN}" -tt 'tty' 2>/dev/null | grep '^/dev/pts/' >/dev/n
 pod_ssh "${POD}.ssh.${DOMAIN}" 'echo persisted > ~/note && test -f ~/.podforge-home && touch /tmp/x' || fail "home or /tmp not writable"
 [ "$(cat "${T}/home/note" 2>/dev/null)" = "persisted" ] || fail "home directory is not on the volume"
 ok "interactive terminal works; home is on the volume; /tmp is writable"
+
+# A process that outlives its SSH session is handed to process 1 of the
+# container, which has to collect it when it ends, or it stays behind as a
+# zombie for as long as the pod lives.
+pod_ssh "${POD}.ssh.${DOMAIN}" 'nohup sh -c "sleep 1" >/dev/null 2>&1 &' || fail "could not start a background process over ssh"
+sleep 3
+zombies="$(docker exec "${P}-devbox" sh -c 'n=0; for f in /proc/[0-9]*/stat; do read -r line < "$f" 2>/dev/null || continue; rest="${line##*) }"; [ "${rest%% *}" = "Z" ] && n=$((n+1)); done; echo "$n"')"
+init="$(docker exec "${P}-devbox" cat /proc/1/comm)"
+[ "${zombies}" = "0" ] || fail "${zombies} zombie process(es) in the dev pod: process 1 (${init}) does not collect them"
+ok "process 1 of the dev pod (${init}) collects processes that outlive their SSH session"
 
 # scripts/pf-ssh itself, pointed at this gateway instead of a cluster's.
 mkdir -p "${T}/state/ssh" "${T}/state/tls"
@@ -440,6 +459,14 @@ checks="$(grep -c '^    ok ' "${T}/smoke.log" || true)"
 if grep -e '^    FAIL ' -e '^    -- ' "${T}/smoke.log" >/dev/null; then fail "scripts/smoke-test.sh skipped or failed a check"; fi
 grep '@cert-authority' "${T}/state-smoke/ssh/known_hosts" >/dev/null || fail "pf-ssh did not build known_hosts from the published host CA key"
 ok "scripts/smoke-test.sh passes (${checks} checks of its own), with known_hosts built from the published host CA key"
+
+# A pod is stopped with SIGTERM, and killed if it has not ended after the
+# grace period. Process 1 only gets the signals it asked for.
+started="$(date +%s)"
+docker stop --time 20 "${P}-devbox" >/dev/null
+elapsed="$(( $(date +%s) - started ))"
+[ "${elapsed}" -lt 10 ] || fail "the dev pod took ${elapsed}s to stop: process 1 does not act on SIGTERM"
+ok "the dev pod stops on SIGTERM (${elapsed}s), without waiting to be killed"
 
 echo
 echo "passed: ${pass}"

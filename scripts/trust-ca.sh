@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Explain how to make this machine trust the gateway's local CA, so the
+# Explain how to make this machine trust the gateway's own CA, so the
 # browser shows the dashboard without a certificate warning.
 #
 # The commands are printed, not run: changing a system trust store needs
 # administrator rights and should be your decision. The built-in CA is limited
 # (name constraints) to certificates for BASE_DOMAIN and its sub-domains.
+#
+# The CA's certificate is on this machine if deploy/20-secrets.sh made the
+# CA here; an installation by platform/services made it inside the cluster,
+# and a copy of its certificate is fetched from there with kubectl.
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -12,8 +16,9 @@ need openssl
 if [ "${GATEWAY_TLS}" = "existing" ]; then
   die "GATEWAY_TLS=existing: the gateway uses a certificate you manage, so there is no local CA to trust"
 fi
-ca="${STATE_DIR}/tls/ca.crt"
-[ -s "${ca}" ] || die "no CA certificate at ${ca}; run deploy/20-secrets.sh first (make secrets)"
+fetch_gateway_ca
+ca="$(gateway_ca_file)" \
+  || die "no certificate of the gateway's CA: it is neither on this machine (${STATE_DIR}/tls/ca.crt; run deploy/20-secrets.sh, make secrets) nor published in the cluster (ConfigMap ${INGRESS_NAMESPACE}/podforge-gateway-ca; run platform/services/40-gateway-tls/install.sh)"
 
 # A certificate made with mkcert is trusted through mkcert's own installer.
 if openssl x509 -in "${ca}" -noout -subject 2>/dev/null | grep -i 'mkcert' >/dev/null; then

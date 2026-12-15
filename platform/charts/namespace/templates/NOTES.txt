@@ -1,0 +1,6 @@
+Namespace {{ .Values.name }}{{ if .Values.podSecurity }} (Pod Security: {{ .Values.podSecurity }}){{ end }}.
+{{- if .Values.keep }}
+Uninstalling this release leaves the namespace and everything in it in place.
+{{- else }}
+Uninstalling this release deletes the namespace and everything in it.
+{{- end }}

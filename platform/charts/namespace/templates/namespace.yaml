@@ -1,0 +1,26 @@
+{{- $level := .Values.podSecurity | toString -}}
+{{- if not (or (eq $level "") (eq $level "restricted") (eq $level "baseline") (eq $level "privileged")) -}}
+{{- fail (printf "podSecurity must be restricted, baseline, privileged or empty (got %q)" $level) -}}
+{{- end -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ required "name: the namespace to create is required" .Values.name }}
+  labels:
+    app.kubernetes.io/part-of: podforge
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    {{- if $level }}
+    # Pod Security admission: refuse (enforce), record (audit) and tell the
+    # client about (warn) pods that do not meet the level.
+    pod-security.kubernetes.io/enforce: {{ $level }}
+    pod-security.kubernetes.io/audit: {{ $level }}
+    pod-security.kubernetes.io/warn: {{ $level }}
+    {{- end }}
+    {{- with .Values.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- if .Values.keep }}
+  annotations:
+    # `helm uninstall` leaves the namespace where it is.
+    helm.sh/resource-policy: keep
+  {{- end }}

@@ -1,0 +1,61 @@
+{{- if .Values.workspaces.networkPolicy.enabled }}
+# Dev pods: SSH and HTTP only from the ingress gateway; outgoing connections
+# only to DNS and to addresses outside the denied (private) ranges, which
+# keeps them away from other workspaces, the control pod and the nodes.
+#
+# A NetworkPolicy is carried out by the cluster's network plugin. A cluster
+# whose plugin ignores them accepts this object and enforces nothing
+# (scripts/smoke-test.sh checks which of the two it is).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.namePrefix }}-workspaces
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "workspaces.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    {{- if .Values.workspaces.networkPolicy.restrictEgress }}
+    - Egress
+    {{- end }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.gateway.namespace }}
+      ports:
+        - port: {{ .Values.workspaces.sshPort }}
+          protocol: TCP
+        - port: {{ .Values.workspaces.httpPort }}
+          protocol: TCP
+  {{- if .Values.workspaces.networkPolicy.restrictEgress }}
+  egress:
+    # DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # The internet (package mirrors, Git hosts ...).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with .Values.workspaces.networkPolicy.egressDenyCIDRs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+    {{- with .Values.workspaces.networkPolicy.extraEgress }}
+    # workspaces.networkPolicy.extraEgress
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}
