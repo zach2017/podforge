@@ -1,0 +1,129 @@
+/* Source of tailwind.css. After adding new utility classes to index.html or app.js, rebuild:
+     npx @tailwindcss/cli -i web/tailwind.src.css -o web/tailwind.css --minify            */
+@import "tailwindcss" source(none);
+@source "./index.html";
+@source "./app.js";
+
+/* Atkinson Hyperlegible: drawn so that look-alike characters (0 O, 1 l I) stay apart,
+   which matters on a page full of passwords and code. Files are bundled: no CDN. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2");
+}
+
+@theme {
+  /* A grader's desk: cool paper, blue ink, and colour only where something was marked. */
+  --color-paper: #eef2f6;
+  --color-sheet: #ffffff;
+  --color-wash: #f1f4f8;
+  --color-ink: #14213d;
+  --color-pencil: #5b6b82;
+  --color-rule: #c9d3df;
+  --color-mark: #ffe45c;      /* highlighter: evidence the grader matched */
+  --color-redmark: #ffc9d2;   /* highlighter: evidence against the answer */
+  --color-pass: #0b6e4f;      /* green pen */
+  --color-warn: #8a5200;
+  --color-fail: #b3152e;      /* red pen */
+  --color-focus: #2457d6;
+  --font-sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  button:disabled,
+  input:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  /* One plain bar in every browser: a rule-coloured track, filled with ink. */
+  progress {
+    appearance: none;
+    -webkit-appearance: none;
+    overflow: hidden;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-rule);
+    color: var(--color-ink);
+  }
+  progress::-webkit-progress-bar {
+    background: var(--color-rule);
+  }
+  progress::-webkit-progress-value {
+    background: var(--color-ink);
+  }
+  progress::-moz-progress-bar {
+    background: var(--color-ink);
+  }
+}
+
+@layer components {
+  /* Highlighter strokes over the model's answer. */
+  .mark {
+    background: var(--color-mark);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0.05em 0.1em;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .mark-flag {
+    background: var(--color-redmark);
+  }
+  /* The verdict, pressed onto the sheet like a rubber stamp. The one loud thing here. */
+  .stamp {
+    display: inline-block;
+    padding: 0.3rem 0.8rem 0.25rem;
+    border: 2px solid currentColor;
+    border-radius: 5px;
+    outline: 1px solid currentColor;
+    outline-offset: 2px;
+    font-weight: 800;
+    font-size: 1.125rem;
+    line-height: 1.2;
+    letter-spacing: 0.06em;
+    transform: rotate(-3deg);
+    white-space: nowrap;
+  }
+  .code {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+  }
+  .caret::after {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 1em;
+    margin-left: 1px;
+    vertical-align: text-bottom;
+    background: var(--color-ink);
+    animation: blink 1s steps(2, start) infinite;
+  }
+  @keyframes blink {
+    to {
+      visibility: hidden;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .caret::after {
+      animation: none;
+    }
+  }
+}

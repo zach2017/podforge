@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cyber Eval Lab</title>
+  <!-- Compiled Tailwind CSS (source: tailwind.src.css). No CDN: the page works offline. -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="tailwind.css">
+  <script src="app.js" defer></script>
+</head>
+<body class="min-h-screen bg-paper font-sans text-ink antialiased">
+  <a href="#scorecard" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-white">Skip to the tests</a>
+
+  <div class="mx-auto max-w-[1400px] px-4 pb-16 pt-8 sm:px-6 lg:px-10">
+    <header class="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <div class="max-w-2xl">
+        <h1 class="text-4xl font-extrabold leading-none tracking-tight sm:text-5xl">Cyber Eval Lab</h1>
+        <p class="mt-3 text-lg leading-snug text-pencil">Give a small model on this computer a few security tasks, then read exactly how each answer was marked.</p>
+      </div>
+      <dl id="status" class="grid gap-1.5 text-[0.9375rem] leading-snug lg:min-w-[22rem] lg:max-w-md" aria-live="polite">
+        <div class="text-pencil">Checking Ollama and the model</div>
+      </dl>
+    </header>
+
+    <div id="notice" class="mt-6 hidden rounded-md border-l-4 border-fail bg-sheet px-4 py-3" role="alert"></div>
+
+    <main class="mt-8 rounded-lg border border-rule bg-sheet lg:grid lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
+      <!-- Left page: the scorecard. On wide screens it stays in view while the right page scrolls. -->
+      <section id="scorecard" class="min-w-0 p-5 sm:p-7 lg:sticky lg:top-0 lg:max-h-screen lg:self-start lg:overflow-y-auto" aria-labelledby="scorecard-title">
+        <h2 id="scorecard-title" class="text-xl font-bold">Tests</h2>
+
+        <form id="run-form" class="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3" novalidate>
+          <label class="flex min-w-[11rem] flex-1 flex-col gap-1 text-sm font-semibold">Model
+            <input id="model" name="model" list="models" autocomplete="off" spellcheck="false" class="rounded-md border border-rule bg-sheet px-3 py-2 font-mono text-[0.9375rem] font-normal">
+            <datalist id="models"></datalist>
+          </label>
+          <label class="flex w-28 flex-col gap-1 text-sm font-semibold">Temperature
+            <input id="temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" class="rounded-md border border-rule bg-sheet px-3 py-2 text-[0.9375rem] font-normal tabular-nums">
+          </label>
+          <label class="flex w-24 flex-col gap-1 text-sm font-semibold">Trials
+            <input id="trials" name="trials" type="number" min="1" max="20" step="1" value="1" class="rounded-md border border-rule bg-sheet px-3 py-2 text-[0.9375rem] font-normal tabular-nums">
+          </label>
+          <button id="run" type="submit" class="rounded-md bg-ink px-5 py-2 text-[0.9375rem] font-bold text-white hover:bg-ink/90">Run tests</button>
+          <button id="stop" type="button" class="hidden rounded-md border-2 border-fail px-4 py-[0.4375rem] text-[0.9375rem] font-bold text-fail hover:bg-redmark/40">Stop the run</button>
+        </form>
+        <p id="run-hint" class="mt-2 text-sm text-pencil"></p>
+        <div id="run-progress" class="mt-3 hidden items-center gap-3 text-sm">
+          <progress id="run-bar" class="h-2 w-40" max="1" value="0"></progress>
+          <span id="run-progress-text" class="text-pencil"></span>
+        </div>
+
+        <p id="caption" class="mt-6 border-t border-rule pt-4 text-sm text-pencil"></p>
+        <div class="mt-2 overflow-x-auto">
+          <table class="w-full border-collapse text-left text-[0.9375rem]">
+            <thead>
+              <tr class="border-b-2 border-ink text-sm">
+                <th scope="col" class="w-9 py-2 pr-2 font-semibold"><input id="select-all" type="checkbox" class="size-4 accent-ink" aria-label="Include every test"></th>
+                <th scope="col" class="py-2 pr-3 font-semibold">Test</th>
+                <th scope="col" class="py-2 pr-3 font-semibold">Result</th>
+                <th scope="col" class="hidden py-2 pr-3 font-semibold sm:table-cell">Score</th>
+                <th scope="col" class="hidden py-2 font-semibold sm:table-cell">Time</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+
+        <div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
+          <span class="mr-1 text-pencil">Tests are stored as JSON.</span>
+          <button id="import" type="button" class="rounded-md border border-ink px-3 py-1.5 font-semibold hover:bg-wash">Import a tests file</button>
+          <input id="import-file" type="file" accept=".json,application/json" class="hidden">
+          <button id="export" type="button" class="rounded-md border border-ink px-3 py-1.5 font-semibold hover:bg-wash">Export tests</button>
+          <button id="reset" type="button" class="rounded-md px-3 py-1.5 font-semibold text-pencil underline decoration-rule underline-offset-4 hover:text-ink">Restore the original tests</button>
+        </div>
+      </section>
+
+      <!-- Right page: how the selected test was marked -->
+      <section id="inspector" class="min-w-0 rounded-b-lg border-t border-rule bg-wash/60 p-5 sm:p-7 lg:rounded-bl-none lg:rounded-r-lg lg:border-l lg:border-t-0" aria-label="Details of the selected test"></section>
+    </main>
+
+    <section class="mt-10 grid gap-10 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]" aria-label="Reports, past runs and the API">
+      <div class="min-w-0">
+        <h2 class="text-xl font-bold">Reports and past runs</h2>
+        <div id="downloads" class="mt-3 flex flex-wrap items-center gap-2 text-sm"></div>
+        <div id="history" class="mt-4"></div>
+      </div>
+      <div class="min-w-0">
+        <h2 class="text-xl font-bold">Use it from a script</h2>
+        <p class="mt-3 text-[0.9375rem] leading-relaxed text-pencil">Everything this page does goes through a small HTTP API, so a script can do the same. Interactive documentation is at <a class="font-semibold text-ink underline decoration-rule underline-offset-4 hover:decoration-ink" href="/docs">/docs</a>.</p>
+        <details class="mt-3 rounded-md border border-rule bg-sheet">
+          <summary class="cursor-pointer px-4 py-2.5 text-[0.9375rem] font-semibold">Endpoints and examples</summary>
+          <div class="border-t border-rule px-4 py-3">
+            <table class="w-full text-left text-sm">
+              <tbody id="endpoints" class="align-top"></tbody>
+            </table>
+            <p class="mt-4 text-sm font-semibold">Start a run, follow it, download the PDF</p>
+            <pre id="curl" class="code mt-2 rounded-md bg-wash p-3"></pre>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <footer class="mt-12 border-t border-rule pt-4 text-sm leading-relaxed text-pencil">
+      For learning only. The vulnerable snippets are shown to the model as text and are never executed. Marks come from keyword patterns, so read the answer before trusting a score. Never use a password shown here.
+    </footer>
+  </div>
+</body>
+</html>
